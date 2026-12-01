@@ -1,0 +1,12 @@
+# Navy and gold theme for the Streamlit app.
+# Streamlit reads this file from the folder you launch from, so run the app
+# from the repo root:  streamlit run app/app.py
+# (Streamlit Community Cloud also reads it from the repo root.)
+
+[theme]
+base = "dark"
+primaryColor = "#F2B705"              # gold: sliders, buttons, active tab, links
+backgroundColor = "#0B1F3A"           # navy page background
+secondaryBackgroundColor = "#13294B"  # lighter navy: metric cards, tables, expanders
+textColor = "#F5F1E6"                 # warm off-white text
+font = "sans serif"
