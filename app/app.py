@@ -5,6 +5,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+import re
 
 # ---------------------------------------------------------------------------
 # Page setup
@@ -101,8 +102,86 @@ n_laws = int((preds["outcome"] == 3).sum())
 # ---------------------------------------------------------------------------
 # Tabs
 # ---------------------------------------------------------------------------
-tab1, tab2, tab3 = st.tabs(["Predict a Bill", "Explore the Data", "Model Performance"])
+tab0, tab1, tab2, tab3 = st.tabs(["Overview", "Predict a Bill", "Explore the Data", "Model Performance"])
 
+with tab0:
+    st.header("Overview")
+
+    # ---- What the model can and can't see --------------------------------
+    st.subheader("What our model can and can't see")
+
+    # Each stage: (name, is it in our data?, what happens there)
+    STAGES = [
+        ("1. Introduction", True,
+         ["Sponsor: party, majority status, ideology, seniority, past effectiveness",
+          "Support: cosponsors and bipartisan cosponsors",
+          "The bill: title, policy area, type, chamber",
+          "Timing: days left in the Congress"]),
+        ("2. Committee", False,
+         ["Is it referred, given a hearing, marked up?"]),
+        ("3. Floor", False,
+         ["Does leadership schedule a vote?",
+          "Is it folded into a larger package?"]),
+        ("4. Other chamber", False,
+         ["Does the other chamber take it up and pass it?"]),
+        ("5. President", False,
+         ["Signed or vetoed?"]),
+    ]
+
+    cols = st.columns([1.6, 1, 1, 1, 1])   # first box wider: it holds the most text
+    for col, (stage, seen, items) in zip(cols, STAGES):
+        with col.container(border=True, height=380):
+            st.markdown(f"**{stage}**")
+            if seen:
+                st.success("In our data", icon=":material/check_circle:")
+            else:
+                st.caption(":material/visibility_off: Not in our data")
+            st.markdown("\n".join(f"- {item}" for item in items))
+
+    st.markdown(
+        "Our model only sees the first stage: the public record on the day a bill is introduced. "
+        "Everything after that is decided in later steps that aren't part of that record. "
+        "That's why some outcomes are easy to predict and others aren't."
+    )
+
+        # ---- Evidence: the model's biggest surprises -------------------------
+    st.markdown("#### What that looks like in the 118th Congress")
+
+    # Rank every bill by P(law): #1 = the model's most likely law
+    ranked = preds.assign(rank=preds["p_law"].rank(ascending=False, method="min").astype(int))
+    n_bills = len(ranked)
+
+    def short(title, n=90):
+        """Naming bills have very long titles; show just the name being given."""
+        named = re.search(r'"([^"]+)"', title)
+        if title.lower().startswith("to designate") and named:
+            return f'Naming the "{named.group(1)}"'
+        return title if len(title) <= n else title[:n].rstrip() + "…"
+
+    surprise_laws = ranked[ranked["outcome"] == 3].nsmallest(5, "p_law")
+    sure_things = ranked[ranked["outcome"] == 1].nlargest(5, "p_law")
+
+    left, right = st.columns(2)
+    with left.container(border=True):
+        st.markdown("**Laws the model didn't see coming**")
+        st.caption("Became law, but the model ranked them among the least likely bills")
+        for _, b in surprise_laws.iterrows():
+            st.markdown(f"- {short(b['title'])}  \n"
+                        f"  <small>{b['policy_area']} · ranked #{b['rank']:,} of {n_bills:,}</small>",
+                        unsafe_allow_html=True)
+
+    with right.container(border=True):
+        st.markdown("**Sure things that died**")
+        st.caption("Ranked among the most likely to become law, but never did")
+        for _, b in sure_things.iterrows():
+            st.markdown(f"- {short(b['title'])}  \n"
+                        f"  <small>{b['policy_area']} · ranked #{b['rank']:,} of {n_bills:,}</small>",
+                        unsafe_allow_html=True)
+
+    st.caption(
+        "The easiest bills to predict are ceremonial, like post office namings, which usually pass. "
+        "The surprises are substantive policy bills whose fate was decided after introduction."
+    )
 with tab1:
     st.header("Predict a Bill")
     st.text_area("Enter a bill title")
