@@ -229,8 +229,8 @@ def _clusters(d, base_rate):
                               xaxis_title="Number of clusters (k)", xaxis_dtick=1)
             _show(fig, col)
         st.markdown(
-            "No k is a clear winner. Silhouette is highest at k = 2, and Davies–Bouldin "
-            "keeps drifting lower as k grows. Two clusters gives the cleanest split, but it "
+            "Silhouette is highest at k = 2, while Davies–Bouldin is lowest at k = 5. Neither is "
+            "decisive, since the scores barely change across k. Two clusters gives the cleanest split, but it "
             "mostly separates Republicans from everyone else and hides smaller groups. Five "
             "clusters separates distinct kinds of bills and matches the five principal components "
             "kept below, so we profiled both. All scores are low, which means the clusters overlap "
