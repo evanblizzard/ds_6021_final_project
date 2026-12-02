@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -6,6 +7,9 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 import re
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # so app/clustering.py imports from anywhere
+import clustering  # noqa: E402  (the Clustering tab)
 
 # ---------------------------------------------------------------------------
 # Page setup
@@ -24,21 +28,23 @@ FIG = ROOT / "figures"
 DATA = ROOT / "data" / "processed"
 
 OUTCOME = {1: "Died", 2: "Passed chamber", 3: "Became law"}
-BLUE = "#257de0"   # single series color
+# Navy and gold palette for a white page (matches .streamlit/config.toml)
+NAVY = "#13294B"   # main series color
+GOLD = "#B8860B"   # accent (darker gold so it reads on white)
 GRAY = "#8a8a8a"   # reference lines (base rate, baselines)
 
 # Plain-English names for features, used in charts. Anything not listed
 # falls back to its column name.
 FEATURE_LABELS = {
     "t_designate": "Title names or designates something",
-    "title_n_words": "Words in title",
+    "title_n_words": "Number of words in the title",
     "commemorative": "Commemorative bill (post office, coin, medal)",
-    "n_original_bipartisan": "Bipartisan original cosponsors",
-    "n_original_cosponsors": "Original cosponsors",
-    "policy_area": "Policy area",
-    "is_bipartisan": "Has any bipartisan cosponsor",
+    "n_original_bipartisan": "Number of bipartisan original cosponsors",
+    "n_original_cosponsors": "Number of original cosponsors",
+    "policy_area": "Policy area (categorical)",
+    "is_bipartisan": "Has any bipartisan cosponsors",
     "days_left_in_congress": "Days left in Congress at introduction",
-    "type": "Bill type",
+    "type": "Bill type (categorical)",
     "has_short_title": "Has a short title",
     "origin_chamber": "Chamber of origin",
     "chair": "Sponsor chairs a committee",
@@ -50,7 +56,7 @@ FEATURE_LABELS = {
     "t_reauth": "Title mentions reauthorization",
     "subchair": "Sponsor chairs a subcommittee",
     "seniority": "Sponsor seniority",
-    "nominate_dim1": "Sponsor ideology (DW-NOMINATE)",
+    "nominate_dim1": "Sponsor ideology (-1 = most liberal, 1 = most conservative)",
     "lagged_les": "Sponsor's past legislative effectiveness",
 }
 
@@ -107,6 +113,8 @@ n_laws = int((preds["outcome"] == 3).sum())
 # ---------------------------------------------------------------------------
 # Tabs
 # ---------------------------------------------------------------------------
+tab1, tab2, tab3, tab4 = st.tabs(["Predict a Bill", "Explore the Data", "Model Performance",
+                                  "Clustering"])
 tab0, tab1, tab2, tab3 = st.tabs(["Overview", "Predict a Party", "Explore the Data", "Model Performance"])
 
 with tab0:
@@ -850,7 +858,7 @@ with tab3:
     fig = go.Figure()
     fig.add_trace(go.Scatter(
         x=curve["k"], y=curve["precision"], mode="lines", name="Precision",
-        line=dict(color=BLUE, width=2),
+        line=dict(color=NAVY, width=2),
         hovertemplate="Top %{x} bills<br>%{y:.0%} became law<extra></extra>"))
     fig.add_hline(y=base_rate, line=dict(color=GRAY, dash="dash", width=1),
                   annotation_text=f"Random pick ({base_rate:.1%})", annotation_position="top right")
@@ -876,7 +884,7 @@ with tab3:
         else:
             z, fmt = cm.div(cm.sum(axis=1), axis=0).values, ".0%"
 
-        fig = px.imshow(z, x=labels, y=labels, text_auto=fmt, color_continuous_scale="Blues",
+        fig = px.imshow(z, x=labels, y=labels, text_auto=fmt, color_continuous_scale=["#EEF1F6", NAVY],
                         labels=dict(x="Predicted", y="Actual", color=""), aspect="auto")
         fig.update_traces(hovertemplate="Actual: %{y}<br>Predicted: %{x}<br>%{z}<extra></extra>")
         fig.update_layout(height=360, margin=dict(l=10, r=10, t=10, b=10),
@@ -906,7 +914,7 @@ with tab3:
 
     fig = go.Figure(go.Bar(
         x=top["importance_mean"], y=top["label"], orientation="h",
-        marker_color=BLUE,
+        marker_color=NAVY,
         error_x=dict(type="data", array=top["importance_std"], color=GRAY, thickness=1),
         customdata=top[["feature", "importance_std"]],
         hovertemplate="%{y}<br>column: %{customdata[0]}<br>"
@@ -930,3 +938,6 @@ with tab3:
             "1.6% rate because it upweights rare outcomes during training. Tick marks at the "
             "bottom show where most bills fall; the flat right-hand ends rest on very few bills."
         )
+
+with tab4:
+    clustering.render()
