@@ -6,6 +6,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+import re
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so app/clustering.py imports from anywhere
 import clustering  # noqa: E402  (the Clustering tab)
@@ -23,6 +24,8 @@ st.caption("DS 6021 | Predictive Modeling Final Project")
 ROOT = Path(__file__).resolve().parents[1]
 RES = ROOT / "results"
 FIG = ROOT / "figures"
+
+DATA = ROOT / "data" / "processed"
 
 OUTCOME = {1: "Died", 2: "Passed chamber", 3: "Became law"}
 # Navy and gold palette for a white page (matches .streamlit/config.toml)
@@ -93,13 +96,16 @@ def precision_recall_at_k(preds):
     return pd.DataFrame({"k": k, "laws_found": found,
                          "precision": found / k, "recall": found / is_law.sum()})
 
+@st.cache_data
+def load_bills():
+    return pd.read_csv(DATA / "model_ready_billz.csv")
 
 preds = load_predictions()
 test_metrics = load_test_metrics()
 cv_comp = load_cv_comparison()
 importance = load_importance()
+bills = load_bills()
 pak = precision_recall_at_k(preds)
-
 base_rate = (preds["outcome"] == 3).mean()
 n_laws = int((preds["outcome"] == 3).sum())
 
@@ -109,13 +115,670 @@ n_laws = int((preds["outcome"] == 3).sum())
 # ---------------------------------------------------------------------------
 tab1, tab2, tab3, tab4 = st.tabs(["Predict a Bill", "Explore the Data", "Model Performance",
                                   "Clustering"])
+tab0, tab1, tab2, tab3 = st.tabs(["Overview", "Predict a Party", "Explore the Data", "Model Performance"])
 
+with tab0:
+    st.header("Overview")
+
+    # ---- What the model can and can't see --------------------------------
+    st.subheader("What our model can and can't see")
+
+    # Each stage: (name, is it in our data?, what happens there)
+    STAGES = [
+        ("1. Introduction", True,
+         ["Sponsor: party, majority status, ideology, seniority, past effectiveness",
+          "Support: cosponsors and bipartisan cosponsors",
+          "The bill: title, policy area, type, chamber",
+          "Timing: days left in the Congress"]),
+        ("2. Committee", False,
+         ["Is it referred, given a hearing, marked up?"]),
+        ("3. Floor", False,
+         ["Does leadership schedule a vote?",
+          "Is it folded into a larger package?"]),
+        ("4. Other chamber", False,
+         ["Does the other chamber take it up and pass it?"]),
+        ("5. President", False,
+         ["Signed or vetoed?"]),
+    ]
+
+    cols = st.columns([1.6, 1, 1, 1, 1])   # first box wider: it holds the most text
+    for col, (stage, seen, items) in zip(cols, STAGES):
+        with col.container(border=True, height=380):
+            st.markdown(f"**{stage}**")
+            if seen:
+                st.success("In our data", icon=":material/check_circle:")
+            else:
+                st.caption(":material/visibility_off: Not in our data")
+            st.markdown("\n".join(f"- {item}" for item in items))
+
+    st.markdown(
+        "Our model only sees the first stage: the public record on the day a bill is introduced. "
+        "Everything after that is decided in later steps that aren't part of that record. "
+        "That's why some outcomes are easy to predict and others aren't."
+    )
+
+        # ---- Evidence: the model's biggest surprises -------------------------
+    st.markdown("#### What that looks like in the 118th Congress")
+
+    # Rank every bill by P(law): #1 = the model's most likely law
+    ranked = preds.assign(rank=preds["p_law"].rank(ascending=False, method="min").astype(int))
+    n_bills = len(ranked)
+
+    def short(title, n=90):
+        """Naming bills have very long titles; show just the name being given."""
+        named = re.search(r'"([^"]+)"', title)
+        if title.lower().startswith("to designate") and named:
+            return f'Naming the "{named.group(1)}"'
+        return title if len(title) <= n else title[:n].rstrip() + "…"
+
+    surprise_laws = ranked[ranked["outcome"] == 3].nsmallest(5, "p_law")
+    sure_things = ranked[ranked["outcome"] == 1].nlargest(5, "p_law")
+
+    left, right = st.columns(2)
+    with left.container(border=True):
+        st.markdown("**Laws the model didn't see coming**")
+        st.caption("Became law, but the model ranked them among the least likely bills")
+        for _, b in surprise_laws.iterrows():
+            st.markdown(f"- {short(b['title'])}  \n"
+                        f"  <small>{b['policy_area']} · ranked #{b['rank']:,} of {n_bills:,}</small>",
+                        unsafe_allow_html=True)
+
+    with right.container(border=True):
+        st.markdown("**Sure things that died**")
+        st.caption("Ranked among the most likely to become law, but never did")
+        for _, b in sure_things.iterrows():
+            st.markdown(f"- {short(b['title'])}  \n"
+                        f"  <small>{b['policy_area']} · ranked #{b['rank']:,} of {n_bills:,}</small>",
+                        unsafe_allow_html=True)
+
+    st.caption(
+        "The easiest bills to predict are ceremonial, like post office namings, which usually pass. "
+        "The surprises are substantive policy bills whose fate was decided after introduction."
+    )
 with tab1:
-    st.header("Predict a Bill")
+    st.header("Predict a Party")
+    st.write("Predict the sponsor's political party based on a bill's title.")
     st.text_area("Enter a bill title")
 
 with tab2:
+    NAVY = "#142B4A"
+    GOLD = "#D4AF37"
+    SLATE = "#6482A6"
+    TEAL = "#327D80"
+
+    OUTCOME_COLORS = {
+        "Died": "#9CA3AF",
+        "Passed chamber": SLATE,
+        "Became law": GOLD
+    }
+
     st.header("Explore the Data")
+    st.write("Explore legislative patterns, sponsor characteristics, and bill outcomes.")
+
+    # summary card locations
+    col1, col2, col3 = st.columns(3)
+
+    st.divider()
+
+    # dropdown filters
+    f1, f2, f3 = st.columns(3)
+
+    with f1:
+        selected_congress = st.multiselect(
+            "Congress",
+            sorted(bills["congress"].unique()),
+            format_func=lambda x: f"{x} ({1789 + 2*(x-1)}–{1790 + 2*(x-1)})",
+            placeholder="All Congresses"
+        )
+
+    with f2:
+        party_labels = {
+            "D": "Democratic",
+            "R": "Republican",
+            "ID": "Independent",
+            "Other": "Other"
+        }
+
+        selected_party = st.multiselect(
+            "Sponsor Party",
+            options=["D", "R", "ID", "Other"],
+            format_func=lambda x: party_labels[x],
+            placeholder="All Parties"
+        )
+
+    with f3:
+        selected_chamber = st.multiselect(
+            "Chamber",
+            sorted(bills["origin_chamber"].dropna().unique()),
+            placeholder="All Chambers"
+        )
+
+    f4, f5 = st.columns(2)
+
+    with f4:
+        selected_policy = st.multiselect(
+            "Policy Area",
+            sorted(bills["policy_area"].dropna().unique()),
+            placeholder="All Policy Areas"
+        )
+
+    with f5:
+        selected_outcome = st.multiselect(
+            "Bill Outcome",
+            options=[1, 2, 3],
+            format_func=lambda x: OUTCOME[x],
+            placeholder="All Outcomes"
+        )
+
+    # apply filters
+    filtered_bills = bills.copy()
+
+    if selected_congress:
+        filtered_bills = filtered_bills[
+            filtered_bills["congress"].isin(selected_congress)
+        ]
+
+    if selected_party:
+        filtered_bills = filtered_bills[
+            filtered_bills["sponsor_party"].isin(selected_party)
+        ]
+
+    if selected_chamber:
+        filtered_bills = filtered_bills[
+            filtered_bills["origin_chamber"].isin(selected_chamber)
+        ]
+
+    if selected_policy:
+        filtered_bills = filtered_bills[
+            filtered_bills["policy_area"].isin(selected_policy)
+        ]
+
+    # preserve the denominator for law rate calculations
+    rate_bills = filtered_bills.copy()
+
+    if selected_outcome:
+        filtered_bills = filtered_bills[
+            filtered_bills["outcome"].isin(selected_outcome)
+        ]
+
+    # summary metrics
+    col1.metric(
+        "Total Bills",
+        f"{len(rate_bills):,}",
+        border=True
+    )
+
+    col2.metric(
+        "Bills Enacted",
+        f"{(rate_bills['outcome'] == 3).sum():,}",
+        border=True
+    )
+
+    col3.metric(
+        "Law Rate",
+        f"{(rate_bills['outcome'] == 3).mean():.1%}"
+        if not rate_bills.empty else "N/A",
+        border=True
+    )
+
+    st.caption(
+        "Summary metrics and law rates use all selected filters except bill outcome."
+    )
+
+    # filtered dataset information
+    st.caption(
+        f"Showing {len(filtered_bills):,} of {len(bills):,} bills"
+    )
+
+    st.download_button(
+        label="Download Filtered Data",
+        data=filtered_bills.to_csv(index=False).encode("utf-8"),
+        file_name="filtered_bills.csv",
+        mime="text/csv"
+    )
+
+    st.divider()
+
+    if filtered_bills.empty:
+        st.warning("No bills match the selected filters.")
+
+    chart1, chart2 = st.columns(2)
+
+    # bill outcome chart
+    with chart1:
+        st.subheader("Bill Outcomes")
+
+        outcome_counts = (
+            filtered_bills["outcome"]
+            .map(OUTCOME)
+            .value_counts()
+            .reindex(list(OUTCOME.values()), fill_value=0)
+            .reset_index()
+        )
+
+        outcome_counts.columns = ["Outcome", "Count"]
+
+        fig = px.bar(
+            outcome_counts,
+            x="Outcome",
+            y="Count",
+            color="Outcome",
+            color_discrete_map=OUTCOME_COLORS,
+            text_auto=",.0f",
+            category_orders={
+                "Outcome": list(OUTCOME.values())
+            }
+        )
+
+        fig.update_layout(
+            showlegend=False,
+            height=400,
+            xaxis_title=None,
+            yaxis_title="Number of Bills"
+        )
+
+        fig.update_traces(
+            textposition="outside",
+            cliponaxis=False
+        )
+
+        st.plotly_chart(fig, width="stretch")
+
+        st.caption("Distribution of legislative outcomes among selected bills.")
+
+    # law rates by policy area
+    with chart2:
+        st.subheader("Law Rate by Policy Area")
+
+        policy_rates = (
+            rate_bills.assign(law=rate_bills["outcome"] == 3)
+            .groupby("policy_area")
+            .agg(
+                law_rate=("law", "mean"),
+                total_bills=("law", "size")
+            )
+            .reset_index()
+        )
+
+        policy_rates = policy_rates[
+            policy_rates["total_bills"] >= 50
+        ]
+
+        policy_rates = policy_rates.nlargest(10, "law_rate")
+
+        fig = px.bar(
+            policy_rates,
+            x="law_rate",
+            y="policy_area",
+            orientation="h",
+            color_discrete_sequence=[GOLD],
+            text_auto=".1%",
+            hover_data={
+                "total_bills": ":,",
+                "law_rate": ":.1%"
+            },
+            labels={
+                "law_rate": "Law Rate",
+                "policy_area": "Policy Area",
+                "total_bills": "Total Bills"
+            }
+        )
+
+        fig.update_layout(
+            yaxis={"categoryorder": "total ascending"},
+            yaxis_title=None,
+            xaxis_tickformat=".1%",
+            height=400
+        )
+
+        fig.update_traces(
+            textposition="outside",
+            cliponaxis=False
+        )
+
+        fig.update_xaxes(
+            range=[0, max(0.05, policy_rates["law_rate"].max() * 1.25)]
+        )
+
+        st.plotly_chart(fig, width="stretch")
+
+        st.caption("Top 10 policy areas with at least 50 bills.")
+
+    st.divider()
+
+    # law rate over time
+    st.subheader("Law Rate Over Time")
+
+    congress_rates = (
+        rate_bills.assign(law=rate_bills["outcome"] == 3)
+        .groupby("congress")
+        .agg(
+            law_rate=("law", "mean"),
+            total_bills=("law", "size")
+        )
+        .reset_index()
+        .sort_values("congress")
+    )
+
+    fig = px.line(
+        congress_rates,
+        x="congress",
+        y="law_rate",
+        markers=True,
+        color_discrete_sequence=[GOLD],
+        hover_data={
+            "total_bills": ":,",
+            "law_rate": ":.1%"
+        },
+        labels={
+            "congress": "Congress",
+            "law_rate": "Law Rate",
+            "total_bills": "Total Bills"
+        }
+    )
+
+    fig.update_traces(
+        text=congress_rates["law_rate"].map(
+            lambda x: f"{x:.1%}"
+        ),
+        textposition="top center",
+        mode="lines+markers+text",
+        marker_size=8
+    )
+
+    fig.add_hline(
+        y=(bills["outcome"] == 3).mean(),
+        line_dash="dash",
+        line_color=SLATE,
+        annotation_text="Overall law rate"
+    )
+
+    fig.update_layout(
+        height=350,
+        xaxis_dtick=1,
+        yaxis_tickformat=".1%",
+        yaxis_rangemode="tozero"
+    )
+
+    st.plotly_chart(fig, width="stretch")
+
+    st.caption(
+        "Percentage of introduced bills that became law in each Congress. "
+        "The dashed line represents the full dataset law rate."
+    )
+
+    st.divider()
+
+    # categorical feature comparison
+    st.subheader("Law Rate by Sponsor and Bill Characteristics")
+
+    categorical_features = {
+        "Sponsor Party": "sponsor_party",
+        "Chamber": "origin_chamber",
+        "Majority Party Status": "sponsor_majority",
+        "Committee Chair Status": "chair",
+        "Power Committee Membership": "power_cmte",
+        "Commemorative Bill": "commemorative",
+        "Freshman Legislator": "freshman"
+    }
+
+    categorical_labels = {
+        "sponsor_party": party_labels,
+        "sponsor_majority": {
+            0: "Minority Party",
+            1: "Majority Party"
+        },
+        "chair": {
+            0: "Not Chair",
+            1: "Chair"
+        },
+        "power_cmte": {
+            0: "Not a Member",
+            1: "Member"
+        },
+        "commemorative": {
+            0: "Non-Commemorative",
+            1: "Commemorative"
+        },
+        "freshman": {
+            0: "Non-Freshman",
+            1: "Freshman"
+        }
+    }
+
+    selected_category = st.selectbox(
+        "Compare law rates by",
+        list(categorical_features.keys())
+    )
+
+    category_column = categorical_features[selected_category]
+
+    category_rates = (
+        rate_bills.assign(law=rate_bills["outcome"] == 3)
+        .groupby(category_column)
+        .agg(
+            law_rate=("law", "mean"),
+            total_bills=("law", "size")
+        )
+        .reset_index()
+    )
+
+    if category_column in categorical_labels:
+        category_rates["Category"] = category_rates[
+            category_column
+        ].map(categorical_labels[category_column])
+    else:
+        category_rates["Category"] = category_rates[
+            category_column
+        ].astype(str)
+
+    fig = px.bar(
+        category_rates,
+        x="Category",
+        y="law_rate",
+        color_discrete_sequence=[GOLD],
+        text_auto=".1%",
+        hover_data={
+            "total_bills": ":,",
+            "law_rate": ":.1%"
+        },
+        labels={
+            "Category": selected_category,
+            "law_rate": "Law Rate",
+            "total_bills": "Total Bills"
+        }
+    )
+
+    fig.update_traces(
+        textposition="outside",
+        cliponaxis=False
+    )
+
+    fig.update_layout(
+        height=350,
+        yaxis_tickformat=".1%",
+        yaxis_rangemode="tozero",
+        xaxis_title=None
+    )
+
+    st.plotly_chart(fig, width="stretch")
+
+    st.caption(
+        "Compare legislative success across sponsor and bill characteristics. "
+        "Differences show associations, not necessarily causal effects."
+    )
+
+    st.divider()
+
+    # numerical features
+    numeric_features = {
+        "Sponsor Seniority": "seniority",
+        "Legislative Effectiveness": "lagged_les",
+        "Original Cosponsors": "n_original_cosponsors",
+        "Bipartisan Cosponsors": "n_original_bipartisan",
+        "Days Left in Congress": "days_left_in_congress",
+        "Sponsor Ideology": "nominate_dim1",
+        "Ideological Distance from Median": "dist_from_median",
+        "Ideological Extremity": "abs_nominate_dim1",
+        "Bill Title Length": "title_n_words",
+        "State Delegation Size": "delegation_size"
+    }
+
+    chart3, chart4 = st.columns(2)
+
+    # interactive scatterplot
+    with chart3:
+        st.subheader("Explore Relationships")
+
+        x_col, y_col = st.columns(2)
+
+        with x_col:
+            x_axis = st.selectbox(
+                "X-axis",
+                list(numeric_features.keys())
+            )
+
+        with y_col:
+            y_axis = st.selectbox(
+                "Y-axis",
+                list(numeric_features.keys()),
+                index=1
+            )
+
+        scatter_data = filtered_bills.copy()
+
+        scatter_data["Outcome"] = scatter_data[
+            "outcome"
+        ].map(OUTCOME)
+
+        if len(scatter_data) > 5000:
+            scatter_data = scatter_data.sample(
+                5000,
+                random_state=6021
+            )
+
+        fig = px.scatter(
+            scatter_data,
+            x=numeric_features[x_axis],
+            y=numeric_features[y_axis],
+            color="Outcome",
+            color_discrete_map=OUTCOME_COLORS,
+            category_orders={
+                "Outcome": list(OUTCOME.values())
+            },
+            opacity=0.6,
+            labels={
+                numeric_features[x_axis]: x_axis,
+                numeric_features[y_axis]: y_axis
+            }
+        )
+
+        fig.update_layout(
+            height=400,
+            legend=dict(
+                orientation="h",
+                yanchor="top",
+                y=-0.25,
+                xanchor="center",
+                x=0.5,
+                title_text=""
+            )
+        )
+
+        st.plotly_chart(fig, width="stretch")
+
+        st.caption(
+            f"Displaying {len(scatter_data):,} bills "
+            "(randomly sampled when more than 5,000 are selected)."
+        )
+
+    # interactive boxplot
+    with chart4:
+        st.subheader("Compare Features by Outcome")
+
+        compare_feature = st.selectbox(
+            "Select a feature",
+            list(numeric_features.keys())
+        )
+
+        box_data = filtered_bills.copy()
+
+        box_data["Outcome"] = box_data[
+            "outcome"
+        ].map(OUTCOME)
+
+        fig = px.box(
+            box_data,
+            x="Outcome",
+            y=numeric_features[compare_feature],
+            color="Outcome",
+            color_discrete_map=OUTCOME_COLORS,
+            category_orders={
+                "Outcome": list(OUTCOME.values())
+            },
+            labels={
+                numeric_features[compare_feature]: compare_feature
+            },
+            points=False
+        )
+
+        fig.update_layout(
+            showlegend=False,
+            height=400,
+            xaxis_title=None
+        )
+
+        st.plotly_chart(fig, width="stretch")
+
+        st.caption(
+            "Compare the distribution of numerical features across bill outcomes."
+        )
+
+    st.divider()
+
+    # correlation heatmap
+    st.subheader("Feature Correlations")
+
+    corr_data = filtered_bills[
+        list(numeric_features.values())
+    ]
+
+    corr_data = corr_data.rename(
+        columns={
+            v: k for k, v in numeric_features.items()
+        }
+    )
+
+    corr = corr_data.corr()
+
+    fig = px.imshow(
+        corr,
+        text_auto=".2f",
+        color_continuous_scale=[
+            NAVY,
+            "#FFFFFF",
+            GOLD
+        ],
+        zmin=-1,
+        zmax=1,
+        aspect="auto",
+        labels={
+            "color": "Correlation"
+        }
+    )
+
+    fig.update_layout(
+        height=650,
+        xaxis_tickangle=-35
+    )
+
+    st.plotly_chart(fig, width="stretch")
+
+    st.caption(
+        "Pearson correlations between numerical predictors. "
+        "Gold indicates positive correlation, navy indicates negative "
+        "correlation, and white indicates little or no linear correlation."
+    )
 
 with tab3:
     st.header("Model Performance")
