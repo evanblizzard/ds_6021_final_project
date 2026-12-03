@@ -113,9 +113,7 @@ n_laws = int((preds["outcome"] == 3).sum())
 # ---------------------------------------------------------------------------
 # Tabs
 # ---------------------------------------------------------------------------
-tab1, tab2, tab3, tab4 = st.tabs(["Predict a Bill", "Explore the Data", "Model Performance",
-                                  "Clustering"])
-tab0, tab1, tab2, tab3 = st.tabs(["Overview", "Predict a Party", "Explore the Data", "Model Performance"])
+tab0, tab1, tab2, tab4, tab3 = st.tabs(["Overview", "Predict a Party", "Explore the Data", "Clustering", "Model Performance"])
 
 with tab0:
     st.header("Overview")
