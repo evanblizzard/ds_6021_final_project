@@ -8,7 +8,6 @@ import plotly.graph_objects as go
 import streamlit as st
 import re
 import pickle
-import matplotlib.pyplot as plt
 import seaborn as sns
 from sklearn.metrics import confusion_matrix
 from sklearn.metrics import roc_auc_score
