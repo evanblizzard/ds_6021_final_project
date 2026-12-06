@@ -46,8 +46,10 @@ st.markdown(
     div[data-baseweb="slider"] > div > div:first-child {{ background: linear-gradient(to right, {GOLD} 0%, {GOLD} 100%) !important; }}
     div[data-testid="stSliderThumbValue"], div[data-testid="stSliderTickBarMin"], div[data-testid="stSliderTickBarMax"] {{ color: {GOLD} !important; }}
     /* Dark navy text for captions everywhere (Streamlit's default is pale grey) */
-    div[data-testid="stCaptionContainer"], div[data-testid="stCaptionContainer"] p,
-    div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] p {{ color: {NAVY} !important; }}
+    div[data-testid="stCaptionContainer"], div[data-testid="stCaptionContainer"] *,
+    div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] * {{
+        color: {NAVY} !important; opacity: 1 !important; }}
+    div[data-testid="stCaptionContainer"] {{ font-size: 0.95rem; }}
     /* Navy menu bar for the top-level tabs, gold highlight on the current page */
     div[data-baseweb="tab-list"] {{ background: {NAVY}; border-radius: 10px; padding: 0; gap: 0; }}
     button[data-baseweb="tab"] {{ background: transparent; padding: 14px 20px; border-radius: 10px; }}
@@ -408,6 +410,13 @@ with tab2:
     SLATE = "#6482A6"
     TEAL = "#327D80"
 
+    def _title_box(text, bg, fg, align="left"):
+        """A section title in a coloured bar."""
+        st.markdown(
+            f'<div style="background:{bg}; color:{fg}; border-radius:8px; padding:10px 16px; '
+            f'font-size:1.25rem; font-weight:700; margin-bottom:10px; text-align:{align};">{text}</div>',
+            unsafe_allow_html=True)
+
     def _plot(fig, **kwargs):
         """Show a chart with dark navy labels (Streamlit's own chart theme turns them pale grey)."""
         ink = "#13294B"
@@ -558,7 +567,7 @@ with tab2:
 
     # bill outcome chart
     with chart1:
-        st.markdown('<h3 style="text-align:center; color:{NAVY};">Bill Outcomes</h3>'.replace("{NAVY}", NAVY), unsafe_allow_html=True)
+        _title_box("Bill Outcomes", NAVY, "#FFFFFF", align="center")
 
         outcome_counts = (
             filtered_bills["outcome"]
@@ -600,7 +609,7 @@ with tab2:
 
     # law rates by policy area
     with chart2:
-        st.markdown('<h3 style="text-align:center; color:{NAVY};">Law Rate by Policy Area</h3>'.replace("{NAVY}", NAVY), unsafe_allow_html=True)
+        _title_box("Law Rate by Policy Area", NAVY, "#FFFFFF", align="center")
 
         policy_rates = (
             rate_bills.assign(law=rate_bills["outcome"] == 3)
@@ -659,7 +668,7 @@ with tab2:
     st.divider()
 
     # law rate over time
-    st.subheader("Law Rate Over Time")
+    _title_box("Law Rate Over Time", GOLD, NAVY)
 
     congress_rates = (
         rate_bills.assign(law=rate_bills["outcome"] == 3)
@@ -722,7 +731,7 @@ with tab2:
     st.divider()
 
     # categorical feature comparison
-    st.subheader("Law Rate by Sponsor and Bill Characteristics")
+    _title_box("Law Rate by Sponsor and Bill Characteristics", GOLD, NAVY)
 
     categorical_features = {
         "Sponsor Party": "sponsor_party",
@@ -788,7 +797,8 @@ with tab2:
         category_rates,
         x="Category",
         y="law_rate",
-        color_discrete_sequence=[GOLD],
+        color="Category",
+        color_discrete_sequence=[NAVY, GOLD, "#4B5563", "#B03A2E", "#9CA3AF"],
         text_auto=".1%",
         hover_data={
             "total_bills": ":,",
@@ -805,9 +815,9 @@ with tab2:
         textposition="outside",
         cliponaxis=False
     )
-
     fig.update_layout(
         height=350,
+        showlegend=False,
         yaxis_tickformat=".1%",
         yaxis_rangemode="tozero",
         xaxis_title=None
@@ -839,8 +849,8 @@ with tab2:
     chart3, chart4 = st.columns(2)
 
     # interactive scatterplot
-    with chart3:
-        st.subheader("Explore Relationships")
+    with chart3.container(border=True):
+        _title_box("Explore Relationships", NAVY, "#FFFFFF")
 
         x_col, y_col = st.columns(2)
 
@@ -905,8 +915,8 @@ with tab2:
         )
 
     # interactive boxplot
-    with chart4:
-        st.subheader("Compare Features by Outcome")
+    with chart4.container(border=True):
+        _title_box("Compare Features by Outcome", NAVY, "#FFFFFF")
 
         compare_feature = st.selectbox(
             "Select a feature",
@@ -922,6 +932,12 @@ with tab2:
         # Box and whisker without outliers: the box is the middle 50% of bills, the line is the
         # median, and the whiskers reach the 2.5th and 97.5th percentiles (the middle 95%).
         _col = numeric_features[compare_feature]
+        def _light(hex_color, alpha=0.35):
+            """The same colour, see-through, so the median line shows against the box."""
+            h = hex_color.lstrip("#")
+            r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+            return f"rgba({r},{g},{b},{alpha})"
+
         fig = go.Figure()
         _mins = []
         for _o in OUTCOME.values():
@@ -933,7 +949,13 @@ with tab2:
             fig.add_trace(go.Box(
                 x=[_o], lowerfence=[_p[0]], q1=[_p[1]], median=[_p[2]], q3=[_p[3]], upperfence=[_p[4]],
                 name=_o, marker_color=OUTCOME_COLORS[_o], line=dict(color=OUTCOME_COLORS[_o], width=2),
-                fillcolor=OUTCOME_COLORS[_o], whiskerwidth=0.6))
+                fillcolor=_light(OUTCOME_COLORS[_o]), whiskerwidth=0.6, hoverinfo="skip"))
+            # mark the median with a diamond and print its value next to it
+            fig.add_trace(go.Scatter(
+                x=[_o], y=[_p[2]], mode="markers",
+                marker=dict(symbol="diamond", size=12, color="#FFFFFF", line=dict(color="#13294B", width=2)),
+                hovertemplate=f"{_o}<br>Median: {_p[2]:,.2f}<br>Middle 50%: {_p[1]:,.2f} to {_p[3]:,.2f}"
+                              f"<br>Middle 95%: {_p[0]:,.2f} to {_p[4]:,.2f}<extra></extra>"))
         fig.update_layout(
             showlegend=False,
             height=400,
@@ -946,7 +968,7 @@ with tab2:
         _plot(fig, width="stretch")
 
         st.caption(
-            "Each box covers the middle 50% of bills with that outcome and the line inside is the median. "
+            "Each box covers the middle 50% of bills with that outcome and the line inside is the median (marked with a diamond). "
             "The whiskers reach the 2.5th and 97.5th percentiles, so together they cover the middle 95% "
             "of bills. The most extreme bills are not shown."
         )
@@ -954,48 +976,51 @@ with tab2:
     st.divider()
 
     # correlation heatmap
-    st.subheader("Feature Correlations")
+    with st.container(border=True):
+        _title_box("Feature Correlations", GOLD, NAVY)
 
-    corr_data = filtered_bills[
-        list(numeric_features.values())
-    ]
+        corr_data = filtered_bills[
+            list(numeric_features.values())
+        ]
 
-    corr_data = corr_data.rename(
-        columns={
-            v: k for k, v in numeric_features.items()
-        }
-    )
+        corr_data = corr_data.rename(
+            columns={
+                v: k for k, v in numeric_features.items()
+            }
+        )
 
-    corr = corr_data.corr()
+        corr = corr_data.corr()
 
-    fig = px.imshow(
-        corr,
-        text_auto=".2f",
-        color_continuous_scale=[
-            NAVY,
-            "#FFFFFF",
-            GOLD
-        ],
-        zmin=-1,
-        zmax=1,
-        aspect="auto",
-        labels={
-            "color": "Correlation"
-        }
-    )
+        fig = px.imshow(
+            corr,
+            text_auto=".2f",
+            color_continuous_scale=[
+                [0.0, NAVY],
+                [0.25, "#5B84C4"],
+                [0.5, "#D6E8FA"],      # light blue in the middle (little or no correlation)
+                [0.75, "#F2D98A"],
+                [1.0, GOLD],
+            ],
+            zmin=-1,
+            zmax=1,
+            aspect="auto",
+            labels={
+                "color": "Correlation"
+            }
+        )
 
-    fig.update_layout(
-        height=650,
-        xaxis_tickangle=-35
-    )
+        fig.update_layout(
+            height=650,
+            xaxis_tickangle=-35
+        )
 
-    _plot(fig, width="stretch")
+        _plot(fig, width="stretch")
 
-    st.caption(
-        "Pearson correlations between numerical predictors. "
-        "Gold indicates positive correlation, navy indicates negative "
-        "correlation, and white indicates little or no linear correlation."
-    )
+        st.caption(
+            "Pearson correlations between numerical predictors. "
+            "Gold indicates positive correlation, navy indicates negative "
+            "correlation, and light blue indicates little or no linear correlation."
+        )
 
 with tab3:
     st.header("Model Performance")
