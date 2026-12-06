@@ -1546,6 +1546,18 @@ with tab4:
 
 
 # ---- shared helpers for the two text-only tabs ----------------------------
+def drop_list(items):
+    """Each item is text, or (title, detail): the detail opens when the title is clicked."""
+    for item in items:
+        if not item:
+            continue
+        if isinstance(item, (tuple, list)):
+            with st.expander(item[0]):
+                st.markdown(item[1])
+        else:
+            st.markdown(f"- {item}")
+
+
 def banner(headline, intro):
     st.markdown(
         f"""<div style="border-left:6px solid {GOLD}; background:#F7F4EA; border-radius:6px; padding:18px 24px; margin:6px 0 18px 0;">
@@ -1557,7 +1569,13 @@ def banner(headline, intro):
 def card(title, items, dark):
     bg, fg = (NAVY, "#FFFFFF") if dark else ("#FBF1D0", NAVY)
     border = "" if dark else f"border:2px dashed {GOLD};"
-    lis = "".join(f"<li>{i}</li>" for i in items if i)
+    def _li(i):
+        if isinstance(i, (tuple, list)):
+            head, detail = i
+            return (f'<li><details><summary style="cursor:pointer; font-weight:600;">{head}</summary>'
+                    f'<div style="margin:6px 0 4px 0; font-weight:400;">{detail}</div></details></li>')
+        return f"<li>{i}</li>"
+    lis = "".join(_li(i) for i in items if i)
     return (f'<div style="background:{bg}; color:{fg}; {border} border-radius:12px; padding:20px 24px; height:100%;">'
             f'<div style="font-size:1.25rem; font-weight:700; margin-bottom:8px; color:{fg};">{title}</div>'
             f'<ul style="margin:0; padding-left:1.2rem; line-height:1.7;">{lis}</ul></div>')
@@ -1569,19 +1587,30 @@ def card(title, items, dark):
 # =====================================================================
 with tab6:
     TEXT = {
-        "headline": "Write the limitations headline here",
-        "intro": "Write one or two sentences of introduction here.",
+        "headline": "The constraints and choices behind our model",
+        "intro": ("As with any predictive analytics, we made several decisions while building and testing our model "
+                  "that affect its performance. Consequently, we could have done a number of things differently "
+                  "but correctly that would have resulted in a different model with different predictions."),
+        "decisions": [
+            ("Variable inclusion, imputation and cleaning", "Write what we did and what we could have done differently."),
+            ("Weighting", "Write what we did and what we could have done differently."),
+            ("Regularization", "Write what we did and what we could have done differently."),
+        ],
         "has_title": "What our model has",
-        "has_items": ["Something the model has", "Something else it has"],
+        "has_items": [("Something the model has", "More detail shown when the line is clicked"), "A plain line with no detail"],
         "lacks_title": "What our model doesn't have",
-        "lacks_items": ["Something it can't see", "Something else it can't see"],
+        "lacks_items": [("Something it can't see", "More detail shown when the line is clicked"), "Something else it can't see"],
         "effects_title": "How that limits our predictions",
-        "effects_items": ["First effect on the predictions", "Second effect"],
+        "effects_items": [("First effect on the predictions", "More detail"), "Second effect"],
         "caution_title": "How to read our results",
-        "caution_items": ["First caution", "Second caution"],
+        "caution_items": [("First caution", "More detail"), "Second caution"],
     }
     st.header("Limitations")
     banner(TEXT["headline"], TEXT["intro"])
+    st.subheader("Decisions we made")
+    drop_list(TEXT["decisions"])
+    st.markdown("")
+    st.subheader("What our model can and can't see")
     l_col, r_col = st.columns(2)
     l_col.markdown(card(TEXT["has_title"], TEXT["has_items"], dark=True), unsafe_allow_html=True)
     r_col.markdown(card(TEXT["lacks_title"], TEXT["lacks_items"], dark=False), unsafe_allow_html=True)
@@ -1591,9 +1620,7 @@ with tab6:
                                              (TEXT["caution_title"], TEXT["caution_items"]))):
         with col:
             st.subheader(t)
-            for item in it:
-                if item:
-                    st.markdown(f"- {item}")
+            drop_list(it)
 
 
 # =====================================================================
@@ -1621,9 +1648,7 @@ with tab5:
     w_col.markdown(card(TEXT["who_title"], TEXT["who_items"], dark=False), unsafe_allow_html=True)
     st.markdown("")
     st.subheader(TEXT["how_title"])
-    for item in TEXT["how_items"]:
-        if item:
-            st.markdown(f"- {item}")
+    drop_list(TEXT["how_items"])
     if TEXT["links"]:
         st.subheader("Where to look")
         for label, url in TEXT["links"]:
