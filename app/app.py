@@ -13,6 +13,11 @@ import seaborn as sns
 from sklearn.metrics import confusion_matrix
 from sklearn.metrics import roc_auc_score
 from sklearn.metrics import roc_curve, auc
+import matplotlib.cm as cm
+import matplotlib.colors as mcolors
+import matplotlib.pyplot as plt
+from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
+from wordcloud import WordCloud
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so app/clustering.py imports from anywhere
 import clustering  # noqa: E402  (the Clustering tab)
@@ -217,8 +222,7 @@ def load_clean_titles():
 
 @st.cache_data
 def load_word_shares():
-        # precomputed by src/models/build_title_word_shares.py (one row per title word)
-        return pd.read_csv(RES / "title_word_party_shares.csv", index_col="Words in Bills")
+    return pd.read_csv(RES / "word_props.csv")
 
 @st.cache_data
 def load_title_train():
@@ -227,6 +231,7 @@ def load_title_train():
 @st.cache_data
 def load_title_test():
     return pd.read_csv(RES / "title_test.csv")
+
 
 preds = load_predictions()
 test_metrics = load_test_metrics()
@@ -240,6 +245,7 @@ clean_titles = load_clean_titles()
 title_train = load_title_train()
 title_test = load_title_test()
 text_model = pickle.load(open(RES / 'text_model.sav', 'rb'))
+word_props = load_word_shares()
 
 
 # ---------------------------------------------------------------------------
@@ -532,6 +538,7 @@ with tab0:
 with tab1:
     page_quote("predict")
 
+
     def _bar(text, bg, fg, align="left"):
         st.markdown(
             f'<div style="background:{bg}; color:{fg}; border-radius:8px; padding:10px 16px; '
@@ -544,6 +551,39 @@ with tab1:
         <div style="font-size:1.05rem; margin-top:8px; color:#FFFFFF;">Type a bill title, or just a word, and our text model will
         guess whether a Democrat or a Republican wrote it.</div></div>""",
         unsafe_allow_html=True)
+
+    # Wordcloud
+
+    #create diverging color
+    colors = [NAVY, "#f7f7f7", "#B03A2E"]  # Deep Blue -> Off-White -> Deep Red
+    custom_div_cmap = LinearSegmentedColormap.from_list("custom_diverging", colors)
+    norm = TwoSlopeNorm(vmin=0.4,
+                        vcenter = 0.5, 
+                        vmax=0.6)
+    word_to_color = {
+        row["clean_words"]: mcolors.to_hex(custom_div_cmap(norm(row["R_Prop"])))
+        for _, row in word_props.iterrows()
+    }
+
+    def color_by_weight(word, **kwargs):
+        return word_to_color.get(word, "#000000")
+
+    freq_dict = dict(zip(word_props["clean_words"], word_props["Total"]))
+
+    wc = WordCloud(
+        width=800,
+        height=400,
+        background_color="white",
+        color_func=color_by_weight,
+    ).generate_from_frequencies(freq_dict)
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+    ax.imshow(wc, interpolation="bilinear")
+    ax.axis("off") 
+
+    st.pyplot(fig)
+
+    #Pie chart
 
     with st.container(border=True):
         _bar("Try it yourself", NAVY, "#FFFFFF")
@@ -567,7 +607,7 @@ with tab1:
             color = 'Sponsor Party',
             title = f"Predicted Sponsor Party: '{user_title}'",
             color_discrete_map = {'Democrat': NAVY,
-                                  'Republican': GOLD},
+                                  'Republican': "#B03A2E"},
             category_orders={"Sponsor Party": ["Democrat", "Republican"]}
         )
 
@@ -658,7 +698,7 @@ with tab1:
         x='count',
         color = 'sponsor_party',
         barmode = "group",
-        color_discrete_sequence = [NAVY, GOLD],
+        color_discrete_sequence = [NAVY, "#B03A2E"],
         title = 'Number of Proposed Bills in Each Policy Area',
         orientation = "h"
     )
@@ -672,15 +712,76 @@ with tab1:
     
     # look up words in the table comparing rates
 
-    word_props = load_word_shares()
-
     _bar("Explore words found in bills", GOLD, NAVY)
     st.markdown('<div style="color:#13294B;">Scroll or search to see how often each word appears in Democrat versus Republican bill titles.</div>', unsafe_allow_html=True)
-    st.dataframe(word_props,
+    st.dataframe(word_props[['clean_words', 'D_Prop', 'R_Prop', 'Total']],
                  column_config = {
                     "D_Prop":st.column_config.ProgressColumn("Democrat Proportion", min_value = 0, max_value = 1, color = NAVY),
-                    "R_Prop":st.column_config.ProgressColumn("Republican Proportion", min_value = 0, max_value = 1, color = GOLD)})
+                    "R_Prop":st.column_config.ProgressColumn("Republican Proportion", min_value = 0, max_value = 1, color = "#B03A2E")})
 
+    
+    # Interactive Wordcloud
+
+    _bar("Interactive Word Cloud", GOLD, NAVY)
+
+    view_option = st.radio("Select a word cloud:",
+                                        options = ['Bipartisan', 'Democrat', "Republican"],
+                                        horizontal = True)
+
+    def wc_gen(df, option):
+        if option == "Republican":
+            filtered_df = df[df['R_Prop'] > 0.5]
+            norm = mcolors.Normalize(vmin = 0.6, vmax = 0.9)
+            cmap = LinearSegmentedColormap.from_list('blue_navy', [GRAY, "#B03A2E"])
+        elif option == 'Democrat':
+            filtered_df = df[df['R_Prop'] < 0.5]
+            norm = mcolors.Normalize(vmin = 0.1, vmax = 0.4)
+            cmap = LinearSegmentedColormap.from_list('blue_navy', [GRAY, NAVY])
+        else:
+            filtered_df = df.copy()
+            #norm = mcolors.TwoSlopeNorm(vmin = 0.4, vcenter=0.5, vmax =0.6)
+            colors = [NAVY, "#f7f7f7", "#B03A2E"]  # Deep Blue -> Off-White -> Deep Red
+            cmap = LinearSegmentedColormap.from_list("custom_diverging", colors)
+            norm = TwoSlopeNorm(vmin=0.4,
+                                vcenter = 0.5, 
+                                vmax=0.6)
+            word_to_color = {
+                row["clean_words"]: mcolors.to_hex(custom_div_cmap(norm(row["R_Prop"])))
+                for _, row in filtered_df.iterrows()
+            }
+
+            def color_by_weight(word, **kwargs):
+                return word_to_color.get(word, "#000000")
+
+
+        weight_dict = dict(zip(filtered_df['clean_words'], filtered_df['R_Prop']))
+        freq_dict = dict(zip(filtered_df["clean_words"], filtered_df["Total"]))
+
+        def red_func(
+            word, font_size, position, orientation, random_state=None, **kwargs
+        ):
+            weight = weight_dict.get(word, 0.5)
+            rgba = cmap(norm(weight))
+            return mcolors.to_hex(rgba)
+
+
+        wc = WordCloud(
+            width=800,
+            height=400,
+            background_color="white",
+            color_func=red_func,
+        ).generate_from_frequencies(freq_dict)
+
+        return wc.to_array()
+    if view_option:
+        wc_array = wc_gen(word_props, view_option)
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+    ax.imshow(wc_array, interpolation="bilinear")
+    ax.axis("off")
+    st.pyplot(fig)
+    plt.close(fig)
+    
 
 with tab2:
     page_quote("explore")
