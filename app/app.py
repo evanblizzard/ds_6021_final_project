@@ -7,6 +7,12 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 import re
+import pickle
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.metrics import confusion_matrix
+from sklearn.metrics import roc_auc_score
+from sklearn.metrics import roc_curve, auc
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # so app/clustering.py imports from anywhere
 import clustering  # noqa: E402  (the Clustering tab)
@@ -100,6 +106,18 @@ def precision_recall_at_k(preds):
 def load_bills():
     return pd.read_csv(DATA / "model_ready_billz.csv")
 
+@st.cache_data
+def load_clean_titles():
+    return pd.read_csv(DATA / "clean_full_titleZ.csv")
+
+@st.cache_data
+def load_title_train():
+    return pd.read_csv(RES / "title_train.csv")
+
+@st.cache_data
+def load_title_test():
+    return pd.read_csv(RES / "title_test.csv")
+
 preds = load_predictions()
 test_metrics = load_test_metrics()
 cv_comp = load_cv_comparison()
@@ -108,6 +126,10 @@ bills = load_bills()
 pak = precision_recall_at_k(preds)
 base_rate = (preds["outcome"] == 3).mean()
 n_laws = int((preds["outcome"] == 3).sum())
+clean_titles = load_clean_titles()
+title_train = load_title_train()
+title_test = load_title_test()
+text_model = pickle.load(open(RES / 'text_model.sav', 'rb'))
 
 
 # ---------------------------------------------------------------------------
@@ -193,10 +215,130 @@ with tab0:
         "The easiest bills to predict are ceremonial, like post office namings, which usually pass. "
         "The surprises are substantive policy bills whose fate was decided after introduction."
     )
+
+
 with tab1:
+
     st.header("Predict a Party")
     st.write("Predict the sponsor's political party based on a bill's title.")
-    st.text_area("Enter a bill title")
+    
+    user_title = st.text_input("Enter a bill title or word")
+
+    if st.button('Predict Party'):
+
+        new_title = [user_title.lower()]
+        prediction = text_model.predict(new_title)
+        probability = text_model.predict_proba(new_title)[0]
+
+        df = pd.DataFrame({'Sponsor Party': ['Democrat', 'Republican'],
+                           'Probability': probability})
+
+        # Create a pie chart
+        fig = px.pie(
+            df,
+            values = 'Probability',
+            names = 'Sponsor Party',
+            color = 'Sponsor Party',
+            title = f"Predicted Sponsor Party: '{user_title}'",
+            color_discrete_map = {'Democrat': NAVY,
+                                  'Republican': 'rosybrown'},
+            category_orders={"Sponsor Party": ["Democrat", "Republican"]}
+        )
+
+        st.plotly_chart(fig, use_container_width = True)
+
+
+    st.subheader('More About the Bill Title Model')
+    st.write('''
+
+    We wanted to see what other insights our data could offer us,
+    so we took a look at text analysis with the bill titles. The split between 
+    sponsor parties was much more even than the split between bill outcomes, and 
+    we thought it would be interesting to see whether language used in proposed bills 
+    could actually tell us anything about those who proposed them. 
+
+    There are several ways to analyze text, and we tested bag-of-words and TF-IDF methods. 
+    Bag-of-words analyzes text based on how many times words appear, while TF-IDF analyzes 
+    the importance of a word in a title compared to how many times it shows up in all of the data. 
+
+    ''')
+
+    col1, col2 = st.columns(2)
+    with col1:
+
+        # Confusion Matrix
+        y_pred = text_model.predict(title_test['X_test'].fillna(''))
+        cm_title = pd.crosstab(title_test["y_test"], y_pred)
+        z, fmt = cm_title.values, "d" 
+        fig = px.imshow(z, x=['D', 'R'], y=['D','R'], text_auto=fmt, 
+                        color_continuous_scale=["#EEF1F6", NAVY],
+                        labels=dict(x="Predicted", y="Actual", color=""), aspect="auto")
+        fig.update_traces(hovertemplate="Actual: %{y}<br>Predicted: %{x}<br>%{z}<extra></extra>")
+        fig.update_layout(title = "Party Predictions",
+                        coloraxis_showscale=False)
+        st.plotly_chart(fig, width="stretch")
+
+    with col2:
+        # AUC graph of logistic and count
+        y_probs = text_model.predict_proba(title_test['X_test'].fillna('').to_numpy())[:, 1]
+        fpr, tpr, thresholds = roc_curve(title_test['y_test'].to_numpy(), 
+                                        y_probs)
+        roc_auc = auc(fpr, tpr)
+
+        fig = px.area(
+            x=fpr,
+            y=tpr,
+            title=f"ROC Curve (AUC = {roc_auc:.2f})",
+            labels=dict(x="False Positive Rate", y="True Positive Rate"),
+            hover_data={"Threshold": thresholds},
+            color_discrete_sequence = [NAVY]
+        )
+        fig.update_layout(title_y = 0.956)
+        st.plotly_chart(fig, use_container_width=True)
+
+
+ 
+    # Bar graph of policy areas
+    count_df = clean_titles.groupby('policy_area')['sponsor_party'].value_counts().reset_index(name = 'count')
+   
+    fig = px.bar(
+        count_df,
+        y = "policy_area",
+        x='count',
+        color = 'sponsor_party',
+        barmode = "group",
+        color_discrete_sequence = [NAVY, 'rosybrown'],
+        title = 'Number of Proposed Bills in Each Policy Area',
+        orientation = "h"
+    )
+    fig.update_yaxes(categoryorder="total ascending")
+    fig.update_layout(height=800, 
+                      yaxis_title = None,
+                      xaxis_title = None, 
+                      legend_title_text = 'Sponsor Party')
+    st.plotly_chart(fig, use_container_width = True)
+
+    
+    # look up words in the table comparing rates
+
+    clean_titles['clean_words'] = clean_titles['clean_title'].str.split()
+    long_df = clean_titles.explode(column = 'clean_words')
+    word_counts = long_df.groupby('clean_words')['sponsor_party'].value_counts().reset_index(name = 'count')
+    split_df = word_counts.pivot(index='clean_words', columns='sponsor_party', values='count')
+    split_df = split_df.fillna(0) 
+
+    split_df['D_Prop'] = split_df['D'] /(split_df['D'] + split_df['R'])
+    split_df['R_Prop'] = split_df['R'] /(split_df['D'] + split_df['R'])
+
+    word_props = split_df[['D_Prop', 'R_Prop']]
+    word_props.index.name = "Words in Bills"
+
+    st.subheader("Explore Words Found in Bills")
+    st.dataframe(word_props,
+                 column_config = {
+                    "D_Prop":st.column_config.ProgressColumn("Democrat Proportion", min_value = 0, max_value = 1, color = NAVY),
+                    "R_Prop":st.column_config.ProgressColumn("Republican Proportion", min_value = 0, max_value = 1, color = '#BC8F8F')})
+
 
 with tab2:
     NAVY = "#142B4A"
