@@ -4,7 +4,7 @@
 
 DS 6021 (Introduction to Predictive Modeling) final project, UVA School of Data Science
 
-Team: Beverly Appiatse, Evan Blizzard, Sally Linkenauger, Stephanie Tiede
+Team: Beverley Appiatse, Evan Blizzard, Sally Linkenauger, Stephanie Tiede
 
 
 ## The question
