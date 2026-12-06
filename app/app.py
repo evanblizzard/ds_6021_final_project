@@ -65,6 +65,9 @@ st.markdown(
     button[data-baseweb="tab"][aria-selected="true"] {{ background: #E6C25A; }}
     button[data-baseweb="tab"][aria-selected="true"] p, button[data-baseweb="tab"][aria-selected="true"] div {{ color: {NAVY} !important; font-weight: 800; }}
     div[data-baseweb="tab-highlight"], div[data-baseweb="tab-border"] {{ display: none; }}
+    div[data-testid="stExpander"] summary p {{ font-size: 1.1rem !important; }}
+    .st-key-gold_list div[data-testid="stExpander"] summary p {{ color: {GOLD} !important; }}
+    div[data-testid="stExpanderDetails"] p, div[data-testid="stExpanderDetails"] li {{ font-size: 1.1rem !important; line-height: 1.6; }}
     </style>""", unsafe_allow_html=True)
 
 
@@ -1611,7 +1614,7 @@ def drop_list(items):
         if not item:
             continue
         if isinstance(item, (tuple, list)):
-            with st.expander(item[0]):
+            with st.expander(f"**{item[0]}**"):
                 st.markdown(item[1])
         else:
             st.markdown(f"- {item}")
@@ -1720,9 +1723,9 @@ We could have correctly used ridge or elastic net, and that change would undoubt
         "lacks_title": "What our model doesn't have",
         "lacks_items": [("Something it can't see", "More detail shown when the line is clicked"), "Something else it can't see"],
         "effects_title": "How that limits our predictions",
-        "effects_items": [("First effect on the predictions", "More detail"), "Second effect"],
+        "effects_items": [("Limited predictive ability", "We were only able to correctly detect 36% of the laws. When our model predicts that a bill will become law, it is right about 33% of the time (97 of the 292 bills it flagged), not 100%. We are not wrong just every now and again, but often. On a brighter note, the model rarely flags a bill that goes on to die: it wrongly flagged only about 1% of the bills that did not become law."), ("No ability to update predictions after introduction", "If anything about the bill changes after it is introduced, our model will not update its prediction."), ("Closed doors, small window", "We only have the information that is available at the time a bill is introduced. Other information is not accessible in bulk, only by looking at one specific bill at a time, which is not feasible for 10,000+ bills.\n\nAdditionally, we do not know what deals members of Congress make or what conversations they have with one another. These doors are closed. All we have is this small window."), ("A changing Congress", "Different Congresses have different mixes of older and newer members, Republicans and Democrats, and other specific proportions. We did not include the overall make-up of each Congress."), ("External events", "COVID, recession, war, and other external events all influence which bills pass, and we did not include any of them in the model."), ("Titles, not the full bill", "We did not include information from the full bills themselves, including a full text analysis. These features might provide more predictive power above and beyond the features our model used.")],
         "caution_title": "How to read our results",
-        "caution_items": [("First caution", "More detail"), "Second caution"],
+        "caution_items": [("Limited predictive ability", "We were only able to correctly detect 36% of the laws. When our model predicts that a bill will become law, it is right about 33% of the time (97 of the 292 bills it flagged), not 100%. We are not wrong just every now and again, but often. On a brighter note, the model rarely flags a bill that goes on to die: it wrongly flagged only about 1% of the bills that did not become law."), ("Causation versus association", "We cannot assume that our predictors cause (increase or decrease) any outcome. We can only say that certain outcomes tend to co-occur with certain predictors more than others. In other words, the predictors are related to the outcomes. For example, in our data, bills from majority-party sponsors became law more often (3.7% versus 2.1%), but that does not mean that majority status is what makes a bill pass."), ("Overgeneralization: Time matters", "The further in time a Congress is from the data the model was trained on, the less well the model will reflect that Congress. Our model was trained on the 109th–117th Congresses and tested on the 118th, so we cannot say how well it would do on a much later or earlier Congress."), ("Probabilities are not true chances", "Because we weighted laws more heavily so the model would pay attention to them (by a factor of 5 in our logistic regressions, and with the built-in \"balanced\" setting in the Random Forest), the predicted probabilities are inflated, roughly 5 times too high in the middle of the range, in line with the weights we used. On average, our model predicts about a 10% chance of becoming law, when only 1.6% of bills actually do. For example, bills given a 20–30% chance became law about 4–5% of the time. The probabilities are best used to rank bills against each other, not to be read as true chances.")],
     }
     st.header("Limitations")
     banner(TEXT["headline"], TEXT["intro"])
@@ -1735,11 +1738,17 @@ We could have correctly used ridge or elastic net, and that change would undoubt
     r_col.markdown(card(TEXT["lacks_title"], TEXT["lacks_items"], dark=False), unsafe_allow_html=True)
     st.markdown("")
     e_col, c_col = st.columns(2)
-    for col, (t, it) in zip((e_col, c_col), ((TEXT["effects_title"], TEXT["effects_items"]),
-                                             (TEXT["caution_title"], TEXT["caution_items"]))):
+    for col, (t, it), (bg, fg) in zip((e_col, c_col),
+                                      ((TEXT["effects_title"], TEXT["effects_items"]),
+                                       (TEXT["caution_title"], TEXT["caution_items"])),
+                                      ((NAVY, "#FFFFFF"), (GOLD, NAVY))):
         with col:
-            st.subheader(t)
-            drop_list(it)
+            st.markdown(
+                f'<div style="background:{bg}; color:{fg}; border-radius:8px; padding:10px 16px; '
+                f'font-size:1.25rem; font-weight:700; margin-bottom:10px;">{t}</div>',
+                unsafe_allow_html=True)
+            with st.container(key="gold_list" if bg == GOLD else "navy_list"):
+                drop_list(it)
 
 
 # =====================================================================
@@ -1750,15 +1759,39 @@ with tab5:
     page_quote("transparency")
     TEXT = {
         "headline": "How can we increase the transparency of bill passage to those that it affects?",
-        "intro": "Write one or two sentences of introduction here.",
-        "ask_title": "Information to ask for",
-        "ask_items": ["Something the public can't see and could ask for", "Something else to ask for"],
+        "intro": "We have information about a bill at its introduction. The later record of what happens to it is only partly public, and the reasons behind it, such as negotiations and deals, are not. The committee is where the paper trail goes cold.",
+        "ask_title": "Information that should be available but is not, or is withheld from the public",
+        "ask_items": [("Committee meeting minutes", "Committees keep records of their meetings and markups, but they are transferred to the National Archives and are generally closed to the public for 30 years (House) or 20 years (Senate). Some stay closed for 50 years, such as House executive sessions."), ("Why a bill never got a hearing or a vote", "In the House, the committee chair sets the agenda and has primary authority over scheduling hearings and markups. A committee's calendar lists every bill referred to it and the actions taken on it, but we found nothing that requires a chair to record or explain a decision not to take a bill up. The Senate works similarly: the chair has primary decision-making authority over which bills are marked up, and members can only request a meeting, with the chair still presiding. The record shows that a bill stalled, but not who decided it or why."), ("Party conference minutes", "The Senate's Democratic and Republican conferences have kept minutes of their meetings since 1903 and 1911, and the Senate Historical Office has published editions of the older minutes. We could not confirm whether recent minutes are available to the public.")],
         "who_title": "Who to ask",
         "who_items": ["First person or office to ask", "Second person or office to ask"],
         "how_title": "How to ask",
-        "how_items": ["First step", "Second step"],
+        "how_items": [
+            ("Check the bill's actions on Congress.gov",
+             "Open the bill's page on Congress.gov and look at its Actions to see whether a committee report was issued. "
+             "Not every bill gets a report. Reports accompany a measure when a committee sends it to the full chamber, "
+             "and most bills never leave committee, so most have no report. That is where the paper trail goes cold."),
+            ("Read the committee report, if there is one",
+             "When a committee approves a bill and sends it to the full chamber, it often issues a report explaining the bill's purpose, "
+             "its amendments, the reasons for approval and a section-by-section analysis. You can search for committee reports on Congress.gov or GovInfo."),
+            ("If the two chambers went to conference, find the conference report",
+             "If the House and Senate pass different versions of a bill, they sometimes go to conference to negotiate a compromise, and conference reports are printed in the Congressional Record. "
+             "Conference committees are rare: the chambers usually settle their differences by passing amendments back and forth."),
+            ("See who lobbied on a bill",
+             "Lobbying firms and organizations file quarterly reports that list the issues they lobbied on, including bill numbers where practicable, and which chambers or agencies they contacted. "
+             "The reports can be searched on LDA.gov. They show who lobbied on what, not what was said."),
+            ("Read the floor debate, if the bill reached the floor",
+             "The Congressional Record publishes the debates held on the floor of the House and Senate, so you can see who spoke for and against a bill. "
+             "Only bills that reach the floor have a debate, and most bills never do."),
+        ],
         "links": [   # (label, url): add only links you have checked
-            ("Congress.gov", "https://www.congress.gov"),
+            ("About Committee Reports of the U.S. Congress (Congress.gov)", "https://www.congress.gov/help/committee-reports"),
+            ("How to Find Committee and Conference Reports (Senate.gov)", "https://www.senate.gov/committees/how_to_committee_conference_reports.htm"),
+            ("Debates of Congress: the Congressional Record (Library of Congress guide)", "https://guides.loc.gov/legislative-history/debates-of-congress"),
+            ("House Committee Chairs: Considerations (Congressional Research Service)", "https://www.everycrsreport.com/files/20121025_RL34679_f6843ee75c3640dcc586ea0640526f52c25cd643.html"),
+            ("LDA.gov: search lobbying disclosure reports", "https://lda.gov/system/public/"),
+            ("The Committee Markup Process in the Senate (Congressional Research Service)", "https://www.everycrsreport.com/reports/R48298.html"),
+            ("Party Conference Minutes (Senate.gov)", "https://www.senate.gov/about/parties-leadership/party-conference-minutes.htm"),
+            ("Rules of Access to the Records of Congress (National Archives)", "https://www.archives.gov/legislative/research/rules-of-access.html"),
         ],
     }
     st.header("Transparency")
