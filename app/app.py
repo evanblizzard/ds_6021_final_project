@@ -27,7 +27,7 @@ st.markdown(
     <div style="color:#FFFFFF; font-size:2.4rem; font-weight:800; line-height:1.2;">Predicting Which Bills Become Law</div>
     <div style="border-left:4px solid #E6C25A; padding:2px 0 2px 14px; margin-top:12px; color:#FFFFFF;">
     <i style="font-size:1.15rem;">&ldquo;Laws are like sausages. It is better not to see them being made.&rdquo;</i>
-    <div style="font-size:0.85rem; color:#E6C25A;">Often attributed to Otto von Bismarck</div></div></div>''',
+    <div style="font-size:0.85rem; color:#E6C25A;">Often attributed to Otto von Bismarck or Mark Twain; earliest known version by John Godfrey Saxe, 1869</div></div></div>''',
     unsafe_allow_html=True)
 st.caption("DS 6021 | Predictive Modeling Final Project")
 
@@ -245,6 +245,40 @@ text_model = pickle.load(open(RES / 'text_model.sav', 'rb'))
 # ---------------------------------------------------------------------------
 # Tabs
 # ---------------------------------------------------------------------------
+# A different quote at the top of each tab (the title banner keeps the Bismarck quote).
+# Quotes are shuffled once per visit and dealt out in tab order, so neighbouring tabs never repeat.
+PAGE_QUOTES = [
+    ("Suppose you were an idiot, and suppose you were a member of Congress; but I repeat myself.",
+     "Often attributed to Mark Twain"),
+    ("No man's life, liberty or property is safe while the legislature is in session.",
+     "Gideon J. Tucker, 1866"),
+    ("A crowd is a collection of people who have come together to see what each other is doing. A legislature is a crowd that has come together to make laws to stop each other from doing it.",
+     "Author unknown"),
+    ("A bill is just a long letter to Santa Claus that has to get approved by 535 people who all want different toys.",
+     "Author unknown"),
+    ("If you think the law is a ass, wait until you see the committee that drafted the amendments.",
+     "Author unknown"),
+    ("With Congress, every time they pass a law, it's a joke, and every time they make a joke, it's a law.",
+     "Often attributed to Will Rogers"),
+]
+
+
+def page_quote(page):
+    import random
+    order = ["explore", "clustering", "performance", "limitations", "predict", "transparency"]
+    if len(st.session_state.get("quote_deal", [])) != len(PAGE_QUOTES):
+        deck = list(range(len(PAGE_QUOTES)))
+        random.shuffle(deck)
+        st.session_state["quote_deal"] = deck
+    deck = st.session_state["quote_deal"]
+    text, who = PAGE_QUOTES[deck[order.index(page) % len(deck)]]
+    st.markdown(
+        f'''<div style="border-left:4px solid #B8860B; padding:2px 0 2px 14px; margin:2px 0 14px 0; color:#13294B;">
+        <i style="font-size:1.1rem;">&ldquo;{text}&rdquo;</i>
+        <div style="font-size:0.85rem;">{who}</div></div>''',
+        unsafe_allow_html=True)
+
+
 tab0, tab2, tab4, tab3, tab6, tab1, tab5 = st.tabs(["Overview", "Explore the Data", "Clustering", "Model Performance", "Limitations", "Predict a Party", "Transparency"])
 
 with tab0:
@@ -496,6 +530,7 @@ with tab0:
 
 
 with tab1:
+    page_quote("predict")
 
     def _bar(text, bg, fg, align="left"):
         st.markdown(
@@ -558,21 +593,26 @@ with tab1:
         # Confusion Matrix
         y_pred = text_model.predict(title_test['X_test'].fillna(''))
         cm_title = pd.crosstab(title_test["y_test"], y_pred)
-        cm_view = st.radio("Show", ["Counts", "Percentages"], horizontal=True, key="cm_title_view")
+        cm_view = st.radio("Show", ["Percentages", "Counts"], horizontal=True, key="cm_title_view")
         if cm_view == "Percentages":
             z, fmt = (cm_title.div(cm_title.sum(axis=1), axis=0) * 100).values, ".0f"
         else:
             z, fmt = cm_title.values, "d"
-        fig = px.imshow(z, x=['D', 'R'], y=['D','R'], text_auto=fmt, 
-                        color_continuous_scale=["#EEF1F6", NAVY],
+        fig = px.imshow(z, x=['D', 'R'], y=['D','R'], text_auto=fmt, zmin=0,
+                        color_continuous_scale=["#E6C25A", "#F7F4EA", NAVY],
                         labels=dict(x="Predicted", y="Actual", color=""), aspect="auto")
-        fig.update_traces(hovertemplate="Actual: %{y}<br>Predicted: %{x}<br>%{z}<extra></extra>")
+        if cm_view == "Percentages":
+            fig.update_traces(texttemplate="%{z:.0f}%", hovertemplate="Actual: %{y}<br>Predicted: %{x}<br>%{z:.1f}%<extra></extra>")
+        else:
+            fig.update_traces(hovertemplate="Actual: %{y}<br>Predicted: %{x}<br>%{z}<extra></extra>")
         fig.update_layout(title = "Party Predictions" + (" (% of each actual party)" if cm_view == "Percentages" else ""),
-                        coloraxis_showscale=False)
+                        coloraxis_showscale=False, height=450, margin=dict(t=60, b=60))
         st.plotly_chart(fig, width="stretch")
 
     with col2:
         _bar("How well it separates the parties", NAVY, "#FFFFFF", "center")
+        # blank space the same height as the Show buttons beside it, so both charts start level
+        st.markdown('<div style="height:62px;"></div>', unsafe_allow_html=True)
         # AUC graph of logistic and count
         y_probs = text_model.predict_proba(title_test['X_test'].fillna('').to_numpy())[:, 1]
         fpr, tpr, thresholds = roc_curve(title_test['y_test'].to_numpy(), 
@@ -587,7 +627,23 @@ with tab1:
             hover_data={"Threshold": thresholds},
             color_discrete_sequence = [NAVY]
         )
-        fig.update_layout(title_y = 0.956)
+        # gold shading = how far the curve sits above the chance line (the model's advantage)
+        _curve = fig.data[0]
+        _curve.update(fill="none", line=dict(color=NAVY, width=3))
+        _chance = go.Scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(color=GOLD, width=3, dash="dash"),
+                             fill="tozeroy", fillcolor="rgba(19,41,75,0.55)",
+                             hoverinfo="skip", showlegend=False)
+        _gain = go.Scatter(x=list(fpr), y=list(tpr), mode="lines", line=dict(width=0), fill="tonexty",
+                           fillcolor="rgba(212,175,55,0.45)", hoverinfo="skip", showlegend=False)
+        fig.add_trace(_chance)
+        fig.add_trace(_gain)
+        fig.data = (fig.data[1], fig.data[2], fig.data[0])  # chance line, gold fill, then the curve on top
+        # slightly wider than tall (y is 90% of x) to offset the vertical-horizontal illusion; label angle matches the line
+        fig.update_yaxes(scaleanchor="x", scaleratio=0.9, constrain="domain", range=[0, 1], dtick=0.2)
+        fig.update_xaxes(constrain="domain", range=[0, 1], dtick=0.2)
+        fig.add_annotation(x=0.62, y=0.62, xshift=16, yshift=-16, text="Chance (no better than guessing)",
+                           showarrow=False, textangle=-42, font=dict(color="#000000", size=13))
+        fig.update_layout(title_y = 0.956, height=450, margin=dict(l=10, r=10, t=60, b=60))
         st.plotly_chart(fig, use_container_width=True)
 
 
@@ -627,6 +683,7 @@ with tab1:
 
 
 with tab2:
+    page_quote("explore")
     NAVY = "#142B4A"
     GOLD = "#D4AF37"
     SLATE = "#6482A6"
@@ -1252,6 +1309,7 @@ with tab2:
         )
 
 with tab3:
+    page_quote("performance")
     # ---- page banner -----------------------------------------------------------
     st.markdown(
         f"""<div style="background:{NAVY}; border-radius:12px; padding:22px 28px; margin:0 0 14px 0;">
@@ -1526,6 +1584,7 @@ with tab3:
             )
 
 with tab4:
+    page_quote("clustering")
     clustering.render()
 
 
@@ -1570,14 +1629,64 @@ def card(title, items, dark):
 # Everything to write is in the TEXT block (plain strings; "" hides one).
 # =====================================================================
 with tab6:
+    page_quote("limitations")
     TEXT = {
         "headline": "The constraints and choices behind our model",
         "intro": ("As with any predictive analytics, we made several decisions while building and testing our model "
                   "that affect its performance. Consequently, we could have done a number of things differently "
                   "but correctly that would have resulted in a different model with different predictions."),
         "decisions": [
-            ("Variable inclusion, imputation and cleaning", "Write what we did and what we could have done differently."),
-            ("Weighting", "Write what we did and what we could have done differently."),
+            ("Variable inclusion, imputation and cleaning", """
+**Missing data.** Overall, the amount of missing data was small. Most of the bills missing core sponsor data (such as majority status, ideology, vote share or seniority) were introduced by delegates or were placeholder bills. As a result, we decided to drop bills with missing data from our data set, with one notable exception.
+
+For the lagged LES (Legislative Effectiveness Score) variable, we could not include current LES scores, because LES is computed from a legislator's success with the bills they submit, so the current score would leak information about the outcomes we are trying to predict (including those of the 118th Congress, our test set). As a result, we lagged the LES scores by one Congress. Consequently, we were missing LES scores for any new member of Congress. This missingness accounted for about 11% of the bills in our data set. To compensate, we used a combination of a binary variable (LES present/absent) and the lagged LES scores. For those members the score is set to 0 and the binary variable flags it as absent, so the model can tell a missing score apart from a real score of 0.
+
+*Documented in full for reproducibility: each step below names the script that does it.*
+
+**Bills** (govinfo XML, `parse_bill_status.py`)
+- Kept only four bill types that can become law: HR, S, HJRes, SJRes
+- Skipped files with broken XML or a missing bill type
+- Counted only original cosponsors because total cosponsors grows after introduction
+- Used the title as introduced, fell back to the latest title when it was missing, and flagged those bills
+
+**Outcome labels** (`build_labels.py`)
+- Used Library of Congress action codes
+- Labeled each bill from its full action history: became law (code 36000), passed its own chamber (House 8000 / Senate 17000), otherwise died
+- Bills with no recorded actions were labeled died
+
+**Members** (`load_members.py`, `build_les_features.py`)
+- Dropped the president from Voteview
+- Standardized column names across House and Senate effectiveness scores and kept only the columns both share
+- Dropped one House member with no ICPSR ID (couldn't be joined)
+- Used only the last Congress's effectiveness score (lagged) because the current score is built from bill outcomes. Freshmen got a 0 and a missing flag
+
+**Joining** (`build_bill_table.py`)
+- Fixed member IDs that differ between Voteview and the effectiveness data (like Van Drew, Sinema, Manchin, and Specter after his party switch)
+- Removed duplicate rows for members who served in both chambers in the same Congress
+- Used left joins with checks that the bill count never changed
+
+**Model-ready table** (`build_model_ready.py`)
+- Dropped bills missing core sponsor data (majority status, ideology, vote share, seniority), mostly delegates and placeholder bills
+- Corrected majority status for mid-Congress party switchers (Specter, Griffith, Van Drew) by introduction date
+- Counted Senate independents who caucus with the majority as majority members
+- Grouped independents and Libertarians into "Other"
+- Filled missing policy areas with "Unknown"
+- Left out every column measured after introduction (law counts, actions) to avoid leakage
+
+**Model preprocessing** (`model_setup.py`)
+- Dropped ID-only columns (bill ID, dates, member IDs, state)
+- One-hot encoded categories, grouping rare categories (fewer than 20 bills) as "infrequent"
+- Standardized numeric features for the logistic regression; the tree models used them unscaled
+"""),
+            ("Class weighting", """
+As a result of such a large class imbalance, we found it necessary to use weighting when training our model. Class weighting does not change the data, but it does alter the loss function. Specifically, the weighting multiplies the error associated with each class by its weight. As a result, we train the model so that errors on low frequency classes are larger mistakes than errors on high frequency classes.
+
+Without the weights, the model mostly trains on the errors for the high frequency classes because their errors are larger in number, which results in errors on the low frequency classes being largely ignored. With the weightings, we make the errors on low frequency classes consequential in the loss function, thereby increasing their influence on model predictions.
+
+We used cross-validation, run on the training Congresses only (never the 118th Congress test set), to pick the best weighting values for our logistic regressions. They ended up being weights of 1 (bill died), 5 (bill passed its own chamber), and 5 (became law). The Random Forest did not use these weights. It used the built-in "balanced" setting, which gives each class a weight based on how rarely it appears.
+
+We would have been justified in choosing not to weight our classes. Weighting can lead to more variability and instability in the model, less generalization, and a shift of the predicted probabilities away from the true probabilities. However, for models with high class imbalances, we argue that the loss function can be biased against low frequency classes and that weighting compensates for this bias.
+"""),
             ("Regularization", "Write what we did and what we could have done differently."),
         ],
         "has_title": "What our model has",
@@ -1612,6 +1721,7 @@ with tab6:
 # ask for information they can't currently get.
 # =====================================================================
 with tab5:
+    page_quote("transparency")
     TEXT = {
         "headline": "How can we increase the transparency of bill passage to those that it affects?",
         "intro": "Write one or two sentences of introduction here.",

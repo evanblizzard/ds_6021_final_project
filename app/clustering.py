@@ -277,7 +277,7 @@ def _cluster_map(d, k):
 # PCA
 # ---------------------------------------------------------------------------
 def _components(d):
-    st.title("PCA", anchor="pca")
+    st.title("Principal Component Analysis (PCA)", anchor="pca")
     st.subheader("Underlying themes in the numeric predictors")
     st.write("PCA combines predictors that move together into a smaller set of **components**. "
              "Five components each explain more than one predictor's worth of variance, so we kept those.")
