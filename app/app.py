@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 import re
 import pickle
@@ -19,9 +20,14 @@ import clustering  # noqa: E402  (the Clustering tab)
 # ---------------------------------------------------------------------------
 # Page setup
 # ---------------------------------------------------------------------------
-st.set_page_config(page_title="Congressional Bill Outcome Predictor", layout="wide")
+st.set_page_config(page_title="Predicting Which Bills Become Law", layout="wide")
 
-st.title("Congressional Bill Outcome Predictor")
+st.title("Predicting Which Bills Become Law")
+st.markdown(
+    '''<div style="border-left:4px solid #B8860B; padding:2px 0 2px 14px; margin:2px 0 8px 0; color:#13294B;">
+    <i style="font-size:1.15rem;">&ldquo;Laws are like sausages. It is better not to see them being made.&rdquo;</i>
+    <div style="font-size:0.85rem;">Often attributed to Otto von Bismarck</div></div>''',
+    unsafe_allow_html=True)
 st.caption("DS 6021 | Predictive Modeling Final Project")
 
 # Paths are built from this file's location, so the app works no matter
@@ -37,6 +43,53 @@ OUTCOME = {1: "Died", 2: "Passed chamber", 3: "Became law"}
 NAVY = "#13294B"   # main series color
 GOLD = "#B8860B"   # accent (darker gold so it reads on white)
 GRAY = "#8a8a8a"   # reference lines (base rate, baselines)
+
+# Force sliders gold even if Streamlit was launched from a folder where
+# .streamlit/config.toml isn't picked up (otherwise they fall back to red).
+st.markdown(
+    f"""<style>
+    div[data-baseweb="slider"] div[role="slider"] {{ background-color: {GOLD} !important; box-shadow: none !important; }}
+    div[data-baseweb="slider"] > div > div:first-child {{ background: linear-gradient(to right, {GOLD} 0%, {GOLD} 100%) !important; }}
+    div[data-testid="stSliderThumbValue"], div[data-testid="stSliderTickBarMin"], div[data-testid="stSliderTickBarMax"] {{ color: {GOLD} !important; }}
+    /* Dark navy text for captions everywhere (Streamlit's default is pale grey) */
+    div[data-testid="stCaptionContainer"], div[data-testid="stCaptionContainer"] *,
+    div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] * {{
+        color: {NAVY} !important; opacity: 1 !important; }}
+    div[data-testid="stCaptionContainer"] {{ font-size: 0.95rem; }}
+    /* Navy menu bar for the top-level tabs, gold highlight on the current page */
+    div[data-baseweb="tab-list"] {{ background: {NAVY}; border-radius: 10px; padding: 0; gap: 0; }}
+    button[data-baseweb="tab"] {{ background: transparent; padding: 14px 20px; border-radius: 10px; }}
+    button[data-baseweb="tab"] p, button[data-baseweb="tab"] div {{ color: #CFD7E6 !important; font-weight: 600; font-size: 1rem; }}
+    button[data-baseweb="tab"]:hover p {{ color: #FFFFFF !important; }}
+    button[data-baseweb="tab"][aria-selected="true"] {{ background: #E6C25A; }}
+    button[data-baseweb="tab"][aria-selected="true"] p, button[data-baseweb="tab"][aria-selected="true"] div {{ color: {NAVY} !important; font-weight: 800; }}
+    div[data-baseweb="tab-highlight"], div[data-baseweb="tab-border"] {{ display: none; }}
+    </style>""", unsafe_allow_html=True)
+
+
+# Streamlit's chart theme turns every chart's text pale grey. Wrap st.plotly_chart so that
+# every chart in the app (including the Clustering tab) gets dark navy labels instead.
+_plotly_chart_original = st.plotly_chart
+
+
+def _navy_plotly_chart(fig, *args, **kwargs):
+    ink = "#13294B"
+    try:
+        fig.update_layout(font=dict(color=ink), legend=dict(font=dict(color=ink)),
+                          title_font=dict(color=ink), paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF")
+        fig.update_xaxes(tickfont=dict(color=ink, size=13), title_font=dict(color=ink, size=14),
+                         automargin=True, title_standoff=12, linecolor=ink, gridcolor="#E3E7EE",
+                         zeroline=False, showline=True)
+        fig.update_yaxes(tickfont=dict(color=ink, size=13), title_font=dict(color=ink, size=14),
+                         automargin=True, title_standoff=12, linecolor=ink, gridcolor="#E3E7EE",
+                         zeroline=False, showline=True)
+    except Exception:
+        pass   # not a normal figure (or has a special axis type): show it as is
+    kwargs["theme"] = None
+    return _plotly_chart_original(fig, *args, **kwargs)
+
+
+st.plotly_chart = _navy_plotly_chart
 
 # Plain-English names for features, used in charts. Anything not listed
 # falls back to its column name.
@@ -91,6 +144,57 @@ def load_importance():
     return pd.read_csv(RES / "permutation_importance.csv")
 
 
+def dark_caption(text, align="left"):
+    """Like st.caption but in dark navy so it stays readable on a projector."""
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)   # **bold** -> <b>bold</b>
+    st.markdown(f'<div style="color:{NAVY}; font-size:0.9rem; line-height:1.5; margin:2px 0 10px 0; text-align:{align};">{text}</div>',
+                unsafe_allow_html=True)
+
+
+def style_scores(df, baseline=None):
+    """Colour a score table in the app's navy/gold scheme: the best value in
+    each column is pale gold with bold navy text (ignoring the always-'died'
+    baseline), and the baseline row is blue italic."""
+    num = [c for c in df.columns if c != "Model" and pd.api.types.is_numeric_dtype(df[c])]
+    ranked = df if baseline is None else df.drop(index=baseline)
+
+    def grey(row):
+        return (["color: #1B4585; font-style: italic; font-weight: 700"] * len(row)
+                if baseline is not None and row.name == baseline
+                else [f"color: #061226; font-weight: 700"] * len(row))
+
+    sty = df.style.format({c: "{:.3f}" for c in num}).apply(grey, axis=1)
+    for c in num:
+        sty = sty.apply(lambda col, c=c: [
+            f"background-color: rgba(184,134,11,0.38); color: #061226; font-weight: 800"
+            if (v == ranked[c].max() and i != baseline) else ""
+            for i, v in zip(col.index, col)], subset=[c], axis=0)
+    # model names (the index) in navy too, so nothing falls back to Streamlit's pale grey
+    sty = sty.apply_index(lambda idx: [
+        "color: #1B4585; font-style: italic; font-weight: 700" if i == baseline
+        else f"color: #061226; font-weight: 700" for i in idx], axis=0)
+    sty = sty.set_table_styles([
+        {"selector": "th", "props": [("color", "#061226"), ("font-weight", "800"),
+                                     ("background-color", "#FFFFFF")]},
+        {"selector": "td", "props": [("color", "#061226")]},
+    ])
+    return sty
+
+
+@st.cache_data
+def load_logit_cv():
+    """Cross-validation scores for the two lasso logistic regressions (None if the file is missing)."""
+    f = RES / "logit_cv.csv"
+    return pd.read_csv(f) if f.exists() else None
+
+
+@st.cache_data
+def load_logit_test():
+    """118th-Congress scores for the lasso logistic regression with TF-IDF text analysis (None if missing)."""
+    f = RES / "logit_test.csv"
+    return pd.read_csv(f, index_col=0) if f.exists() else None
+
+
 @st.cache_data
 def precision_recall_at_k(preds):
     """For every k, the share of the top-k bills (ranked by P(law)) that became
@@ -134,86 +238,189 @@ text_model = pickle.load(open(RES / 'text_model.sav', 'rb'))
 # ---------------------------------------------------------------------------
 # Tabs
 # ---------------------------------------------------------------------------
-tab0, tab1, tab2, tab4, tab3 = st.tabs(["Overview", "Predict a Party", "Explore the Data", "Clustering", "Model Performance"])
+tab0, tab2, tab4, tab3, tab6, tab1, tab5 = st.tabs(["Overview", "Explore the Data", "Clustering", "Model Performance", "Limitations", "Predict a Party", "Transparency"])
 
 with tab0:
     st.header("Overview")
 
+    # ---- The big-picture question ----------------------------------------
+    _top100 = pak.loc[pak["k"] == 100].iloc[0]
+    _all_laws = int((preds["outcome"] == 3).sum())
+    _found_laws = int(((preds["outcome"] == 3) & (preds["pred"] == 3)).sum())
+    st.markdown(
+        f"""<div style="border-left:6px solid {GOLD}; background:#F7F4EA; border-radius:6px; padding:18px 24px; margin:6px 0 18px 0;">
+        <div style="color:{GOLD}; font-weight:700; font-size:0.85rem; letter-spacing:0.05em;">THE BIG QUESTION</div>
+        <div style="color:{NAVY}; font-size:1.7rem; font-weight:700; line-height:1.3; margin:4px 0 8px 0;">
+        Laws shape the structure of our local, national and even global communities. Why is it so hard to predict which bills will become laws?</div>
+        <div style="color:{NAVY}; font-size:1.05rem;">
+        This dashboard serves to demonstrate what we can predict with the information made publicly available.</div>
+        <div style="display:flex; gap:12px; margin:14px 0 6px 0; flex-wrap:wrap;">
+          <div style="flex:1; min-width:170px; background:#FFFFFF; border-radius:8px; padding:10px 14px;">
+            <div style="color:{NAVY}; font-size:1.8rem; font-weight:800; line-height:1.2;">{len(preds):,}</div>
+            <div style="color:{NAVY}; font-size:0.85rem;">bills introduced in the 118th Congress</div></div>
+          <div style="flex:1; min-width:170px; background:#FFFFFF; border-radius:8px; padding:10px 14px;">
+            <div style="color:{NAVY}; font-size:1.8rem; font-weight:800; line-height:1.2;">{int(round(base_rate * len(preds)))}</div>
+            <div style="color:{NAVY}; font-size:0.85rem;">became law ({base_rate:.1%})</div></div>
+          <div style="flex:1; min-width:170px; background:#FFFFFF; border-radius:8px; padding:10px 14px;">
+            <div style="color:{GOLD}; font-size:1.8rem; font-weight:800; line-height:1.2;">{int(_top100['laws_found'])} of 100</div>
+            <div style="color:{NAVY}; font-size:0.85rem;">of our model's top picks became law ({_top100['precision'] / base_rate:.0f}&times; random)</div></div>
+        </div>
+        <div style="color:{NAVY}; font-size:1.05rem; margin-top:12px;">
+        Even so, we could only predict <b>{_found_laws / _all_laws:.0%} of the laws</b> ({_found_laws} of {_all_laws}).</div>
+        <div style="color:{NAVY}; font-size:1.05rem; font-weight:700; margin-top:12px;">
+        Do you think more information should be available to improve our ability to predict the passage of laws that will impact our lives?
+        <div style="text-align:center; margin-top:4px;">Yes? So do we.<br>
+        Click on the Transparency tab for actions you can take to make this process more transparent.</div></div>
+        </div>""",
+        unsafe_allow_html=True)
+
     # ---- What the model can and can't see --------------------------------
     st.subheader("What our model can and can't see")
 
-    # Each stage: (name, is it in our data?, what happens there)
-    STAGES = [
-        ("1. Introduction", True,
-         ["Sponsor: party, majority status, ideology, seniority, past effectiveness",
-          "Support: cosponsors and bipartisan cosponsors",
-          "The bill: title, policy area, type, chamber",
-          "Timing: days left in the Congress"]),
-        ("2. Committee", False,
-         ["Is it referred, given a hearing, marked up?"]),
-        ("3. Floor", False,
-         ["Does leadership schedule a vote?",
-          "Is it folded into a larger package?"]),
-        ("4. Other chamber", False,
-         ["Does the other chamber take it up and pass it?"]),
-        ("5. President", False,
-         ["Signed or vetoed?"]),
-    ]
+    seen_col, unseen_col = st.columns(2)
+    seen_col.markdown(
+        f"""<div style="background:{NAVY}; color:#FFFFFF; border-radius:12px; padding:20px 24px; height:100%;">
+        <div style="font-size:1.25rem; font-weight:700; margin-bottom:2px;">What the model sees</div>
+        <div style="color:#E6C25A; font-weight:700; font-size:0.85rem; letter-spacing:0.04em; margin-bottom:10px;">
+        STAGE 1 · THE DAY A BILL IS INTRODUCED</div>
+        <ul style="margin:0; padding-left:1.2rem; line-height:1.7;">
+        <li><b>Sponsor:</b> party, ideology, seniority</li>
+        <li><b>Support:</b> cosponsors</li>
+        <li><b>The bill:</b> title, policy area</li>
+        <li><b>Timing:</b> days left</li></ul></div>""",
+        unsafe_allow_html=True)
+    unseen_col.markdown(
+        f"""<div style="background:#FBF1D0; color:{NAVY}; border:2px dashed {GOLD}; border-radius:12px; padding:20px 24px; height:100%;">
+        <div style="font-size:1.25rem; font-weight:700; margin-bottom:2px;">What decides the rest</div>
+        <div style="color:{GOLD}; font-weight:700; font-size:0.85rem; letter-spacing:0.04em; margin-bottom:10px;">
+        STAGES 2–5 · NOT IN OUR DATA</div>
+        <ul style="margin:0; padding-left:1.2rem; line-height:1.7;">
+        <li><b>Committee:</b> hearing, markup</li>
+        <li><b>Floor:</b> vote scheduled?</li>
+        <li><b>Other chamber:</b> takes it up?</li>
+        <li><b>President:</b> sign or veto</li></ul></div>""",
+        unsafe_allow_html=True)
 
-    cols = st.columns([1.6, 1, 1, 1, 1])   # first box wider: it holds the most text
-    for col, (stage, seen, items) in zip(cols, STAGES):
-        with col.container(border=True, height=380):
-            st.markdown(f"**{stage}**")
-            if seen:
-                st.success("In our data", icon=":material/check_circle:")
-            else:
-                st.caption(":material/visibility_off: Not in our data")
-            st.markdown("\n".join(f"- {item}" for item in items))
+    st.markdown("Our model only sees stage 1, so everything decided later is invisible to it.")
 
-    st.markdown(
-        "Our model only sees the first stage: the public record on the day a bill is introduced. "
-        "Everything after that is decided in later steps that aren't part of that record. "
-        "That's why some outcomes are easy to predict and others aren't."
-    )
+
+    # ---- Methods: the numbers behind the model -----------------------------
+    with st.container(border=True):
+        st.markdown("#### How we built it")
+        _train = bills[bills["congress"] <= 117]
+        _test = bills[bills["congress"] == 118]
+        _tiles = [
+            ("Bills in total", f"{len(bills):,}", "109th–118th Congresses"),
+            ("Training bills", f"{len(_train):,}", f"109th–117th · {(_train['outcome'] == 3).mean():.1%} became law"),
+            ("Test bills", f"{len(_test):,}", f"118th · {(_test['outcome'] == 3).mean():.1%} became law"),
+            ("Features", "50", "all known at introduction"),
+        ]
+        for col, (label, value, note) in zip(st.columns(len(_tiles)), _tiles):
+            col.markdown(
+                f"""<div style="background:#F7F4EA; border-left:5px solid {GOLD}; border-radius:6px; padding:12px 16px;">
+                <div style="color:{NAVY}; font-size:0.85rem; font-weight:700;">{label}</div>
+                <div style="color:{NAVY}; font-size:1.9rem; font-weight:800; line-height:1.2;">{value}</div>
+                <div style="color:{NAVY}; font-size:0.8rem;">{note}</div></div>""",
+                unsafe_allow_html=True)
+        st.markdown("")
+        with st.expander("See the methods"):
+            st.markdown(
+                "- **Three outcomes:** a bill died, passed its chamber, or became law.\n"
+                "- **Split:** the models learned from the 109th–117th Congresses and were scored once on the 118th, "
+                "which they never saw during training or model selection.\n"
+                "- **Features:** 50 facts public on the day a bill is introduced: 12 numbers (such as cosponsors and "
+                "days left in the Congress), 4 categories (such as policy area) and 34 yes/no flags.\n"
+                "- **Cross-validation:** five folds, with all of a sponsor's bills kept in the same fold.\n"
+                "- **Models compared:** random forest, gradient boosting and a lasso logistic regression, with and "
+                "without TF-IDF text analysis of the bill titles.")
 
         # ---- Evidence: the model's biggest surprises -------------------------
-    st.markdown("#### What that looks like in the 118th Congress")
+    with st.container(border=True):
+        st.markdown("#### What did our model get right? What did it get wrong?")
+        st.markdown(f'<div style="color:{NAVY}; font-size:1.05rem; font-weight:700; margin:-6px 0 10px 0;">'
+                    "Our model's predictions for bills that became law</div>",
+                    unsafe_allow_html=True)
+        dark_caption("Slide along the model's ranking of every bill. #1 is the bill it thought most likely to "
+                   "become law; the last spot is the one it thought least likely.")
 
-    # Rank every bill by P(law): #1 = the model's most likely law
-    ranked = preds.assign(rank=preds["p_law"].rank(ascending=False, method="min").astype(int))
-    n_bills = len(ranked)
+        ranked = preds.sort_values("p_law", ascending=False).reset_index(drop=True)
+        ranked["rank"] = ranked["p_law"].rank(ascending=False, method="min").astype(int)
+        n_bills = len(ranked)
+        sure_things = ranked[ranked["outcome"] == 1].nsmallest(5, "rank")   # most likely to become law, but died
+        missed_laws = ranked[ranked["outcome"] == 3].nlargest(5, "rank")    # became law, but ranked near the bottom
+        law_ranks = ranked.loc[ranked["outcome"] == 3, "rank"]
 
-    def short(title, n=90):
-        """Naming bills have very long titles; show just the name being given."""
-        named = re.search(r'"([^"]+)"', title)
-        if title.lower().startswith("to designate") and named:
-            return f'Naming the "{named.group(1)}"'
-        return title if len(title) <= n else title[:n].rstrip() + "…"
+        st.session_state.setdefault("rank_slider", 1)
 
-    surprise_laws = ranked[ranked["outcome"] == 3].nsmallest(5, "p_law")
-    sure_things = ranked[ranked["outcome"] == 1].nlargest(5, "p_law")
+        # Plain-language notes for the ten bills the buttons jump to (sources: Congress.gov, CRS, CBO, White House bill-signing releases)
+        BILL_NOTES = {
+            "118-s-2787": "**What it is:** the 5G SALE Act gives the FCC one-time authority to issue licenses from spectrum auctions held before March 9, 2023, so companies can expand 5G coverage, especially in rural areas. Sponsored by Sen. John Kennedy (R-LA); signed December 20, 2023.",
+            "118-hr-1226": "**What it is:** the Wounded Warrior Access Act requires the VA to run a secure online tool where veterans' claimants or their representatives can request claim records (acknowledged within 10 days, filled within 120), and adds plain-language warnings on VA login pages about misconduct by claims agents and attorneys. Signed November 13, 2023 (Public Law 118-21).",
+            "118-hr-7377": "**What it is:** the Royalty Resiliency Act changes how oil and gas royalties are paid on wells drilled under joint agreements on federal land. Leaseholders pay on their own proposed share until Interior decides the split, then have three months to correct any underpayment, with interest waived if they paid on time. Sponsored by Rep. Wesley Hunt (R-TX); signed September 2024 (Public Law 118-81).",
+            "118-s-612": "**What it is:** reauthorizes the Lake Tahoe Restoration Act, the federal program that supports environmental restoration work around Lake Tahoe. Signed October 1, 2024 (Public Law 118-94).",
+            "118-hr-4467": "**What it is:** requires the Department of Homeland Security to report to Congress on its southern border security contracts worth more than $50 million, with recommendations to reduce overlap and cost, and to brief Congress every 180 days on its progress. Became Public Law 118-171.",
+            "118-hr-3177": "**What it is:** a bill to name the post office at 1900 West Oakland Park Boulevard in Oakland Park, Florida, after the late Rep. Alcee Hastings (D-FL). It never became law.",
+            "118-hr-3574": "**What it is:** a bill to name the post office at 300 Long Beach Boulevard in Long Beach, California, after Rep. Alan Lowenthal (D-CA). It never became law.",
+            "118-hr-3575": "**What it is:** a bill to name the post office at 7911 Imperial Highway in Downey, California, after Rep. Lucille Roybal-Allard (D-CA). It never became law.",
+            "118-hr-7469": "**What it is:** a bill to name the post office at 28 East Airy Street in Norristown, Pennsylvania, after Charles L. Blockson (1933-2023), the Philadelphia historian whose African American collection is held at Temple University. It never became law.",
+            "118-hr-7472": "**What it is:** a bill to name the post office at 835 South 7th Street in Louisville, Kentucky, after Alberta Odell Jones, a Louisville civil rights attorney who was killed in 1965. It never became law.",
+        }
 
-    left, right = st.columns(2)
-    with left.container(border=True):
-        st.markdown("**Laws the model didn't see coming**")
-        st.caption("Became law, but the model ranked them among the least likely bills")
-        for _, b in surprise_laws.iterrows():
-            st.markdown(f"- {short(b['title'])}  \n"
-                        f"  <small>{b['policy_area']} · ranked #{b['rank']:,} of {n_bills:,}</small>",
-                        unsafe_allow_html=True)
+        def jump(group):
+            examples = sure_things if group == "sure" else missed_laws
+            i = st.session_state.get(f"jump_{group}", 0)
+            st.session_state["rank_slider"] = int(examples.iloc[i % len(examples)]["rank"])
+            st.session_state[f"jump_{group}"] = i + 1
 
-    with right.container(border=True):
-        st.markdown("**Sure things that died**")
-        st.caption("Ranked among the most likely to become law, but never did")
-        for _, b in sure_things.iterrows():
-            st.markdown(f"- {short(b['title'])}  \n"
-                        f"  <small>{b['policy_area']} · ranked #{b['rank']:,} of {n_bills:,}</small>",
-                        unsafe_allow_html=True)
+        def jump_random():
+            st.session_state["rank_slider"] = int(np.random.randint(1, n_bills + 1))
 
-    st.caption(
-        "The easiest bills to predict are ceremonial, like post office namings, which usually pass. "
-        "The surprises are substantive policy bills whose fate was decided after introduction."
-    )
+        dark_caption("**A false alarm** is a bill the model ranked near the very top that never became law. "
+                   "**A miss** is a bill that became law even though the model ranked it near the bottom.")
+        b1, b2, b3 = st.columns(3)
+        b1.button("The model's biggest false alarms", on_click=jump, args=("sure",), width="stretch")
+        b2.button("The model's biggest misses", on_click=jump, args=("missed",), width="stretch")
+        b3.button("A random bill", on_click=jump_random, width="stretch")
+
+        pos = st.slider("Position in the model's ranking", 1, n_bills, key="rank_slider")
+        row = ranked.iloc[pos - 1]
+
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=[1, n_bills], y=[0, 0], mode="lines",
+                                 line=dict(color="#C9D1DE", width=8), hoverinfo="skip", showlegend=False))
+        fig.add_trace(go.Scatter(x=law_ranks, y=[0.6] * len(law_ranks), mode="markers",
+                                 marker=dict(symbol="line-ns", size=16, line=dict(width=1.2, color=NAVY), opacity=0.45),
+                                 name="Became law", hovertemplate="Became law, ranked #%{x:,}<extra></extra>"))
+        fig.add_trace(go.Scatter(x=[pos], y=[0], mode="markers",
+                                 marker=dict(symbol="diamond", size=20, color=GOLD, line=dict(width=2, color="white")),
+                                 name="This bill", hoverinfo="skip"))
+        fig.update_layout(height=190, margin=dict(l=10, r=10, t=10, b=60), plot_bgcolor="white",
+                          paper_bgcolor="white", font=dict(color=NAVY, size=13),
+                          showlegend=True, legend=dict(orientation="h", y=1.18, x=0),
+                          xaxis=dict(range=[1, n_bills], showgrid=False, zeroline=False, automargin=True,
+                                     tickfont=dict(color=NAVY, size=13), linecolor=NAVY,
+                                     title=dict(text="Model's ranking: most likely to become law (left) to least likely (right)",
+                                                font=dict(color=NAVY, size=14), standoff=12)),
+                          yaxis=dict(visible=False, range=[-0.8, 1.2]))
+        st.plotly_chart(fig, width="stretch", theme=None)
+
+        outcome_label = {1: "Died", 2: "Passed its chamber", 3: "Became law"}[int(row["outcome"])]
+        party = {"D": "Democrat", "R": "Republican"}.get(row["sponsor_party"], row["sponsor_party"])
+        with st.container(border=True):
+            st.markdown(f"**{row['title']}**")
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Model's rank", f"#{pos:,} of {n_bills:,}")
+            c2.metric("Model's chance of law", f"{row['p_law']:.1%}")
+            c3.metric("What actually happened", outcome_label)
+            dark_caption(f"{row['policy_area']} · {row['type'].upper()} · {row['origin_chamber']} · {party} sponsor")
+            if row["bill_id"] in BILL_NOTES:
+                st.markdown(BILL_NOTES[row["bill_id"]])
+            if row["outcome"] == 3 and pos > n_bills / 2:
+                st.markdown("**A miss:** this became law, but the model ranked it in the bottom half.")
+            elif row["outcome"] == 3 and pos <= n_bills * 0.05:
+                st.markdown("**A hit:** this became law and the model ranked it in the top 5%.")
+            elif row["outcome"] == 1 and pos <= n_bills * 0.01:
+                st.markdown("**A false alarm:** the model ranked it in the top 1%, but it never became law.")
 
 
 with tab1:
@@ -345,14 +552,39 @@ with tab2:
     SLATE = "#6482A6"
     TEAL = "#327D80"
 
+    def _title_box(text, bg, fg, align="left"):
+        """A section title in a coloured bar."""
+        st.markdown(
+            f'<div style="background:{bg}; color:{fg}; border-radius:8px; padding:10px 16px; '
+            f'font-size:1.25rem; font-weight:700; margin-bottom:10px; text-align:{align};">{text}</div>',
+            unsafe_allow_html=True)
+
+    def _plot(fig, **kwargs):
+        """Show a chart with dark navy labels (Streamlit's own chart theme turns them pale grey)."""
+        ink = "#13294B"
+        fig.update_layout(font=dict(color=ink, size=13), paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF",
+                          legend=dict(font=dict(color=ink)), title_font=dict(color=ink))
+        fig.update_xaxes(tickfont=dict(color=ink, size=13), title_font=dict(color=ink, size=14),
+                         automargin=True, title_standoff=12, linecolor=ink, gridcolor="#E3E7EE",
+                         zeroline=False, showline=True)
+        fig.update_yaxes(tickfont=dict(color=ink, size=13), title_font=dict(color=ink, size=14),
+                         automargin=True, title_standoff=12, linecolor=ink, gridcolor="#E3E7EE",
+                         zeroline=False, showline=True)
+        st.plotly_chart(fig, theme=None, **kwargs)
+
     OUTCOME_COLORS = {
         "Died": "#9CA3AF",
         "Passed chamber": SLATE,
         "Became law": GOLD
     }
 
-    st.header("Explore the Data")
-    st.write("Explore legislative patterns, sponsor characteristics, and bill outcomes.")
+    st.markdown(
+        f"""<div style="background:{NAVY}; border-radius:12px; padding:22px 28px; margin:0 0 14px 0;">
+        <div style="color:#E6C25A; font-weight:700; font-size:0.85rem; letter-spacing:0.05em;">EXPLORE THE DATA</div>
+        <div style="color:#FFFFFF; font-size:1.7rem; font-weight:700; line-height:1.3;">
+        What does 20 years of Congress look like?</div>
+        <div style="color:#CFD7E6; font-size:1rem; margin-top:4px;">Use the filters below to change every number and chart on this page.</div></div>""",
+        unsafe_allow_html=True)
 
     # summary card locations
     col1, col2, col3 = st.columns(3)
@@ -440,25 +672,19 @@ with tab2:
             filtered_bills["outcome"].isin(selected_outcome)
         ]
 
-    # summary metrics
-    col1.metric(
-        "Total Bills",
-        f"{len(rate_bills):,}",
-        border=True
-    )
-
-    col2.metric(
-        "Bills Enacted",
-        f"{(rate_bills['outcome'] == 3).sum():,}",
-        border=True
-    )
-
-    col3.metric(
-        "Law Rate",
-        f"{(rate_bills['outcome'] == 3).mean():.1%}"
-        if not rate_bills.empty else "N/A",
-        border=True
-    )
+    # summary metrics (coloured tiles)
+    _law_rate = f"{(rate_bills['outcome'] == 3).mean():.1%}" if not rate_bills.empty else "N/A"
+    for _col, (_label, _value, _bg, _fg, _acc) in zip(
+        (col1, col2, col3),
+        [("Total Bills", f"{len(rate_bills):,}", NAVY, "#FFFFFF", "#E6C25A"),
+         ("Bills Enacted", f"{(rate_bills['outcome'] == 3).sum():,}", "#FBF1D0", NAVY, "#B8860B"),
+         ("Law Rate", _law_rate, "#FFFFFF", NAVY, "#B8860B")]):
+        _border = f"border:2px solid {NAVY};" if _bg == "#FFFFFF" else ""
+        _col.markdown(
+            f"""<div style="background:{_bg}; {_border} border-radius:12px; padding:16px 20px;">
+            <div style="color:{_acc}; font-size:0.9rem; font-weight:700;">{_label}</div>
+            <div style="color:{_fg}; font-size:2.2rem; font-weight:800; line-height:1.2;">{_value}</div></div>""",
+            unsafe_allow_html=True)
 
     st.caption(
         "Summary metrics and law rates use all selected filters except bill outcome."
@@ -485,7 +711,7 @@ with tab2:
 
     # bill outcome chart
     with chart1:
-        st.subheader("Bill Outcomes")
+        _title_box("Bill Outcomes", NAVY, "#FFFFFF", align="center")
 
         outcome_counts = (
             filtered_bills["outcome"]
@@ -521,13 +747,13 @@ with tab2:
             cliponaxis=False
         )
 
-        st.plotly_chart(fig, width="stretch")
+        _plot(fig, width="stretch")
 
-        st.caption("Distribution of legislative outcomes among selected bills.")
+        dark_caption("Distribution of legislative outcomes among selected bills.", align="center")
 
     # law rates by policy area
     with chart2:
-        st.subheader("Law Rate by Policy Area")
+        _title_box("Law Rate by Policy Area", NAVY, "#FFFFFF", align="center")
 
         policy_rates = (
             rate_bills.assign(law=rate_bills["outcome"] == 3)
@@ -579,14 +805,14 @@ with tab2:
             range=[0, max(0.05, policy_rates["law_rate"].max() * 1.25)]
         )
 
-        st.plotly_chart(fig, width="stretch")
+        _plot(fig, width="stretch")
 
-        st.caption("Top 10 policy areas with at least 50 bills.")
+        dark_caption("Top 10 policy areas with at least 50 bills.", align="center")
 
     st.divider()
 
     # law rate over time
-    st.subheader("Law Rate Over Time")
+    _title_box("Law Rate Over Time", GOLD, NAVY)
 
     congress_rates = (
         rate_bills.assign(law=rate_bills["outcome"] == 3)
@@ -639,7 +865,7 @@ with tab2:
         yaxis_rangemode="tozero"
     )
 
-    st.plotly_chart(fig, width="stretch")
+    _plot(fig, width="stretch")
 
     st.caption(
         "Percentage of introduced bills that became law in each Congress. "
@@ -649,7 +875,7 @@ with tab2:
     st.divider()
 
     # categorical feature comparison
-    st.subheader("Law Rate by Sponsor and Bill Characteristics")
+    _title_box("Law Rate by Sponsor and Bill Characteristics", GOLD, NAVY)
 
     categorical_features = {
         "Sponsor Party": "sponsor_party",
@@ -715,7 +941,8 @@ with tab2:
         category_rates,
         x="Category",
         y="law_rate",
-        color_discrete_sequence=[GOLD],
+        color="Category",
+        color_discrete_sequence=[NAVY, GOLD, "#4B5563", "#B03A2E", "#9CA3AF"],
         text_auto=".1%",
         hover_data={
             "total_bills": ":,",
@@ -732,15 +959,15 @@ with tab2:
         textposition="outside",
         cliponaxis=False
     )
-
     fig.update_layout(
         height=350,
+        showlegend=False,
         yaxis_tickformat=".1%",
         yaxis_rangemode="tozero",
         xaxis_title=None
     )
 
-    st.plotly_chart(fig, width="stretch")
+    _plot(fig, width="stretch")
 
     st.caption(
         "Compare legislative success across sponsor and bill characteristics. "
@@ -766,8 +993,8 @@ with tab2:
     chart3, chart4 = st.columns(2)
 
     # interactive scatterplot
-    with chart3:
-        st.subheader("Explore Relationships")
+    with chart3.container(border=True):
+        _title_box("Explore Relationships", NAVY, "#FFFFFF")
 
         x_col, y_col = st.columns(2)
 
@@ -824,7 +1051,14 @@ with tab2:
             )
         )
 
-        st.plotly_chart(fig, width="stretch")
+        # fit each axis to the data being shown (with a little padding), so the axes match what is plotted
+        for _axis, _name in (("x", numeric_features[x_axis]), ("y", numeric_features[y_axis])):
+            _v = scatter_data[_name].dropna()
+            if len(_v):
+                _pad = (_v.max() - _v.min()) * 0.05 or 0.5
+                (fig.update_xaxes if _axis == "x" else fig.update_yaxes)(range=[_v.min() - _pad, _v.max() + _pad])
+
+        _plot(fig, width="stretch")
 
         st.caption(
             f"Displaying {len(scatter_data):,} bills "
@@ -832,8 +1066,8 @@ with tab2:
         )
 
     # interactive boxplot
-    with chart4:
-        st.subheader("Compare Features by Outcome")
+    with chart4.container(border=True):
+        _title_box("Compare Features by Outcome", NAVY, "#FFFFFF")
 
         compare_feature = st.selectbox(
             "Select a feature",
@@ -846,237 +1080,455 @@ with tab2:
             "outcome"
         ].map(OUTCOME)
 
-        fig = px.box(
-            box_data,
-            x="Outcome",
-            y=numeric_features[compare_feature],
-            color="Outcome",
-            color_discrete_map=OUTCOME_COLORS,
-            category_orders={
-                "Outcome": list(OUTCOME.values())
-            },
-            labels={
-                numeric_features[compare_feature]: compare_feature
-            },
-            points=False
-        )
+        # Box and whisker without outliers: the box is the middle 50% of bills, the line is the
+        # median, and the whiskers reach the 2.5th and 97.5th percentiles (the middle 95%).
+        _col = numeric_features[compare_feature]
+        def _light(hex_color, alpha=0.35):
+            """The same colour, see-through, so the median line shows against the box."""
+            h = hex_color.lstrip("#")
+            r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+            return f"rgba({r},{g},{b},{alpha})"
 
+        fig = go.Figure()
+        _mins = []
+        for _o in OUTCOME.values():
+            _vals = box_data.loc[box_data["Outcome"] == _o, _col].dropna()
+            if _vals.empty:
+                continue
+            _p = np.percentile(_vals, [2.5, 25, 50, 75, 97.5])
+            _mins.append(_p[0])
+            fig.add_trace(go.Box(
+                x=[_o], lowerfence=[_p[0]], q1=[_p[1]], median=[_p[2]], q3=[_p[3]], upperfence=[_p[4]],
+                name=_o, marker_color=OUTCOME_COLORS[_o], line=dict(color=OUTCOME_COLORS[_o], width=2),
+                fillcolor=_light(OUTCOME_COLORS[_o]), whiskerwidth=0.6, hoverinfo="skip"))
+            # mark the median with a diamond and print its value next to it
+            fig.add_trace(go.Scatter(
+                x=[_o], y=[_p[2]], mode="markers",
+                marker=dict(symbol="diamond", size=12, color="#FFFFFF", line=dict(color="#13294B", width=2)),
+                hovertemplate=f"{_o}<br>Median: {_p[2]:,.2f}<br>Middle 50%: {_p[1]:,.2f} to {_p[3]:,.2f}"
+                              f"<br>Middle 95%: {_p[0]:,.2f} to {_p[4]:,.2f}<extra></extra>"))
         fig.update_layout(
             showlegend=False,
             height=400,
-            xaxis_title=None
+            xaxis_title=None,
+            yaxis_title=compare_feature
         )
+        if _mins and min(_mins) >= 0:
+            fig.update_yaxes(rangemode="tozero")
 
-        st.plotly_chart(fig, width="stretch")
+        _plot(fig, width="stretch")
 
         st.caption(
-            "Compare the distribution of numerical features across bill outcomes."
+            "Each box covers the middle 50% of bills with that outcome and the line inside is the median (marked with a diamond). "
+            "The whiskers reach the 2.5th and 97.5th percentiles, so together they cover the middle 95% "
+            "of bills. The most extreme bills are not shown."
         )
 
     st.divider()
 
     # correlation heatmap
-    st.subheader("Feature Correlations")
+    with st.container(border=True):
+        _title_box("Feature Correlations", GOLD, NAVY)
 
-    corr_data = filtered_bills[
-        list(numeric_features.values())
-    ]
+        corr_data = filtered_bills[
+            list(numeric_features.values())
+        ]
 
-    corr_data = corr_data.rename(
-        columns={
-            v: k for k, v in numeric_features.items()
-        }
-    )
+        corr_data = corr_data.rename(
+            columns={
+                v: k for k, v in numeric_features.items()
+            }
+        )
 
-    corr = corr_data.corr()
+        corr = corr_data.corr()
 
-    fig = px.imshow(
-        corr,
-        text_auto=".2f",
-        color_continuous_scale=[
-            NAVY,
-            "#FFFFFF",
-            GOLD
-        ],
-        zmin=-1,
-        zmax=1,
-        aspect="auto",
-        labels={
-            "color": "Correlation"
-        }
-    )
+        fig = px.imshow(
+            corr,
+            text_auto=".2f",
+            color_continuous_scale=[
+                "#B03A2E",
+                "#FFFFFF",
+                "#1F4E8C"
+            ],
+            zmin=-1,
+            zmax=1,
+            aspect="auto",
+            labels={
+                "color": "Correlation"
+            }
+        )
 
-    fig.update_layout(
-        height=650,
-        xaxis_tickangle=-35
-    )
+        fig.update_layout(
+            height=650,
+            xaxis_tickangle=-35
+        )
 
-    st.plotly_chart(fig, width="stretch")
+        _plot(fig, width="stretch")
 
-    st.caption(
-        "Pearson correlations between numerical predictors. "
-        "Gold indicates positive correlation, navy indicates negative "
-        "correlation, and white indicates little or no linear correlation."
-    )
+        st.caption(
+            "Pearson correlations between numerical predictors. "
+            "Blue indicates positive correlation, red indicates negative "
+            "correlation, and white indicates little or no linear correlation."
+        )
 
 with tab3:
-    st.header("Model Performance")
-    st.write(
-        "Our final model is a **random forest** trained on bills from the 109th–117th "
-        "Congresses and tested once on the 118th Congress (2023–2024), which it never saw "
-        "during training or model selection."
-    )
+    # ---- page banner -----------------------------------------------------------
+    st.markdown(
+        f"""<div style="background:{NAVY}; border-radius:12px; padding:22px 28px; margin:0 0 14px 0;">
+        <div style="color:#E6C25A; font-weight:700; font-size:0.85rem; letter-spacing:0.05em;">MODEL PERFORMANCE</div>
+        <div style="color:#FFFFFF; font-size:1.7rem; font-weight:700; line-height:1.3;">
+        How well does our model actually work?</div></div>""",
+        unsafe_allow_html=True)
+
+    def _perf_tile(col, label, value, note, dark, h=185):
+        bg, fg, acc = (NAVY, "#FFFFFF", "#E6C25A") if dark else ("#FBF1D0", NAVY, GOLD)
+        col.markdown(
+            f"""<div style="background:{bg}; border-radius:12px; padding:16px 20px; height:{h}px; box-sizing:border-box;">
+            <div style="color:{acc}; font-size:0.9rem; font-weight:700;">{label}</div>
+            <div style="color:{fg}; font-size:2.2rem; font-weight:800; line-height:1.2;">{value}</div>
+            <div style="color:{fg}; font-size:0.8rem;">{note}</div></div>""",
+            unsafe_allow_html=True)
+
+    # ---- 0. Models we compared (shapes with the model names) -------------------
+    with st.container(border=True):
+        _title_box("The models we compared", NAVY, "#FFFFFF")
+        MODEL_SHAPES = [   # (name, one-line description, style)
+            ("Always predict 'died'", "Baseline: the bar to beat", "base"),
+            ("Random forest", "Many decision trees voting", "navy"),
+            ("Gradient boosting", "Trees built one after another", "navy"),
+            ("Logistic regression", "Lasso (L1) penalty", "gold"),
+            ("Logistic regression + TF-IDF text analysis", "Lasso, plus the words in each bill's title", "gold"),
+        ]
+        STYLES = {
+            "base": f"background:#FFFFFF; color:{NAVY}; border:2px dashed {NAVY};",
+            "navy": f"background:{NAVY}; color:#FFFFFF; border:2px solid {NAVY};",
+            "gold": f"background:#FBF1D0; color:{NAVY}; border:2px solid {GOLD};",
+        }
+        for col, (name, desc, style) in zip(st.columns(len(MODEL_SHAPES)), MODEL_SHAPES):
+            col.markdown(
+                f"""<div style="{STYLES[style]} border-radius:14px; padding:16px 10px; height:120px; text-align:center;
+                display:flex; flex-direction:column; justify-content:center;">
+                <div style="font-size:1.05rem; font-weight:700; line-height:1.25;">{name}</div>
+                <div style="font-size:0.8rem; margin-top:6px; opacity:0.9;">{desc}</div></div>""",
+                unsafe_allow_html=True)
+        st.markdown("")
+        st.write(
+            "Our final model is a **random forest** trained on bills from the 109th–117th "
+            "Congresses and tested once on the 118th Congress (2023–2024), which it never saw "
+            "during training or model selection."
+        )
 
     # ---- 1. Headline numbers ------------------------------------------------
     rf_test = test_metrics.loc[test_metrics.index.str.startswith("RF: 118")].iloc[0]
     rf_cv = cv_comp.set_index("model").loc["rf"]
     top100 = pak.loc[pak["k"] == 100].iloc[0]
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Macro-F1 (118th)", f"{rf_test['f1_macro']:.3f}",
-              delta=f"{rf_test['f1_macro'] - rf_cv['f1_tuned']:+.3f} vs. CV", delta_color="off",
-              help="Average F1 across the three outcomes, so rare outcomes count as much as common ones.")
-    c2.metric("AP for 'became law'", f"{rf_test['ap_law']:.3f}",
-              delta=f"{rf_test['ap_law'] / base_rate:.0f}× random", delta_color="off",
-              help="How well the model ranks bills that became law above those that didn't. "
-                   "A random ranking scores the base rate.")
-    c3.metric("Laws in its top 100", f"{int(top100['laws_found'])} of 100",
-              delta=f"{top100['precision'] / base_rate:.0f}× random", delta_color="off",
-              help="Of the 100 bills the model ranked most likely to become law, how many did.")
-    c4.metric("Base rate: became law", f"{base_rate:.1%}",
-              help=f"Only {n_laws:,} of {len(preds):,} bills in the 118th Congress became law.")
-
-    st.divider()
+    with st.container(border=True):
+        _title_box("Random Forest", GOLD, NAVY)
+        c1, c2, c3, c4 = st.columns(4)
+        _perf_tile(c1, "Macro-F1 (118th)", f"{rf_test['f1_macro']:.3f}",
+                   f"{rf_test['f1_macro'] - rf_cv['f1_tuned']:+.3f} vs. cross-validation. "
+                   "Average F1 across the three outcomes.", True)
+        _perf_tile(c2, "AP for 'became law'", f"{rf_test['ap_law']:.3f}",
+                   f"{rf_test['ap_law'] / base_rate:.0f}× random. How well laws are ranked above non-laws.", False)
+        _perf_tile(c3, "Laws in its top 100", f"{int(top100['laws_found'])} of 100",
+                   f"{top100['precision'] / base_rate:.0f}× random.", True)
+        _perf_tile(c4, "Base rate: became law", f"{base_rate:.1%}",
+                   f"Only {n_laws:,} of {len(preds):,} bills in the 118th Congress.", False)
 
     # ---- 2. Model comparison -------------------------------------------------
-    st.subheader("How the models compared")
-    left, right = st.columns(2)
+    cv_table = (cv_comp.assign(model=cv_comp["model"].map(
+                    {"rf": "Random forest", "gb": "Gradient boosting"}).fillna(cv_comp["model"]))
+                .rename(columns={"model": "Model", "f1_argmax": "Macro-F1",
+                                 "f1_tuned": "Macro-F1 (tuned class weights)",
+                                 "ap_law": "AP (became law)"})
+                [["Model", "Macro-F1", "Macro-F1 (tuned class weights)", "AP (became law)"]])
+    logit_cv = load_logit_cv()
+    if logit_cv is not None:
+        cv_table = pd.concat([cv_table, logit_cv], ignore_index=True)
+    cv_table = cv_table.round(3).set_index("Model").rename_axis("Model")
 
-    with left:
-        st.markdown("**Cross-validation (109th–117th Congress)**")
-        cv_table = (cv_comp.assign(model=cv_comp["model"].map(
-                        {"rf": "Random forest", "gb": "Gradient boosting"}).fillna(cv_comp["model"]))
-                    .rename(columns={"model": "Model", "f1_argmax": "Macro-F1",
-                                     "f1_tuned": "Macro-F1 (tuned class weights)",
-                                     "ap_law": "AP (became law)"})
-                    [["Model", "Macro-F1", "Macro-F1 (tuned class weights)", "AP (became law)"]])
-        st.dataframe(cv_table.round(3), hide_index=True, width="stretch")
+    test_table = (test_metrics.loc[~test_metrics.index.str.contains("CV")]
+                  .rename(index={"RF: 118th (test)": "Random forest",
+                                 "Always died: 118th (test)": "Always predict 'died'"})
+                  .rename(columns={"f1_macro": "Macro-F1", "bal_acc": "Balanced accuracy",
+                                   "acc": "Accuracy", "ap_law": "AP (became law)"}))
+    logit_test = load_logit_test()
+    if logit_test is not None:
+        test_table = pd.concat([test_table, logit_test])
+    always = "Always predict 'died'"
+    test_table = pd.concat([test_table.loc[[always]], test_table.drop(index=always)])
+    test_table = test_table.round(3).rename_axis("Model")
 
-    with right:
-        st.markdown("**Held-out test (118th Congress)**")
-        test_table = (test_metrics.loc[~test_metrics.index.str.contains("CV")]
-                      .rename(index={"RF: 118th (test)": "Random forest",
-                                     "Always died: 118th (test)": "Always predict 'died'"})
-                      .rename(columns={"f1_macro": "Macro-F1", "bal_acc": "Balanced accuracy",
-                                       "acc": "Accuracy", "ap_law": "AP (became law)"}))
-        st.dataframe(test_table.round(3), width="stretch")
+    with st.container(border=True):
+        _title_box("How the models compared", NAVY, "#FFFFFF")
+        view_cmp = st.radio("Show", ["Held-out test (118th Congress)", "Cross-validation (109th–117th Congress)"],
+                            horizontal=True, key="cmp_view")
+        is_cv = view_cmp.startswith("Cross")
+        tbl = cv_table if is_cv else test_table
 
-    st.caption(
-        "Why random forest: it and gradient boosting finished within cross-validation noise of "
-        "each other, and the random forest needed no extra class reweighting because its "
-        "balanced class weights already handled the imbalance. Note that always predicting "
-        "'died' gets higher accuracy while finding zero laws, which is why we use macro-F1."
-    )
+        # chart: macro-F1 and AP for every model
+        names = [str(n).replace(" + ", "<br>+ ").replace("Logistic regression (lasso)", "Logistic regression")
+                 for n in tbl.index]
+        fig = go.Figure()
+        fig.add_trace(go.Bar(name="Macro-F1", x=names, y=tbl["Macro-F1"], marker_color=NAVY,
+                             text=tbl["Macro-F1"].map("{:.3f}".format), textposition="outside"))
+        fig.add_trace(go.Bar(name="AP (became law)", x=names, y=tbl["AP (became law)"], marker_color=GOLD,
+                             text=tbl["AP (became law)"].map("{:.3f}".format), textposition="outside"))
+        fig.update_layout(barmode="group", height=380, yaxis_title="Score",
+                          legend=dict(orientation="h", y=1.15, x=0.5, xanchor="center"),
+                          margin=dict(l=20, r=20, t=30, b=20))
+        fig.update_yaxes(range=[0, float(max(tbl["Macro-F1"].max(), tbl["AP (became law)"].max())) * 1.2])
+        st.plotly_chart(fig, width="stretch", theme=None)
 
-    st.divider()
+        if is_cv:
+            st.table(style_scores(tbl))
+            st.caption("Gold = best score in that column.")
+        else:
+            st.table(style_scores(tbl, baseline=always))
+            st.caption("Gold = best score in that column (ignoring the always-'died' baseline, which is shown in blue italics).")
+
+        st.caption(
+            "Why random forest: it and gradient boosting finished within cross-validation noise of "
+            "each other, and the random forest needed no extra class reweighting because its "
+            "balanced class weights already handled the imbalance. Note that always predicting "
+            "'died' gets higher accuracy while finding zero laws, which is why we use macro-F1."
+        )
+        st.caption(
+            "The two logistic regression rows are lasso (L1) models with class weights 1/5/5 applied "
+            "while fitting, so their two macro-F1 columns match. The second one adds the 1,000 most "
+            "common bill-title words (TF-IDF) as extra predictors, which the random forest and gradient "
+            "boosting do not have. Both are cross-validated by sponsor on the 109th–117th Congresses; "
+            "only the model with TF-IDF text analysis was scored on the 118th."
+        )
+        dark_caption(
+            "Testing of the logistic regression and Random Forest models was conducted on the test data by two "
+            "different individuals separately. Decisions on the final model were made before we assessed performance "
+            "on the test set."
+        )
 
     # ---- 3. Precision among top-ranked bills (interactive) -------------------
-    st.subheader("If you only read the bills the model ranks highest…")
-    k = st.slider("Number of top-ranked bills to read", min_value=10, max_value=2000,
-                  value=100, step=10)
-    row = pak.loc[pak["k"] == k].iloc[0]
+    with st.container(border=True):
+        _title_box("If you only read the bills the model ranks highest…", GOLD, NAVY)
+        k = st.slider("Number of top-ranked bills to read", min_value=10, max_value=500,
+                      value=100, step=10)
+        row = pak.loc[pak["k"] == k].iloc[0]
 
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Became law", f"{int(row['laws_found'])} of {k}")
-    m2.metric("Precision", f"{row['precision']:.0%}",
-              delta=f"{row['precision'] / base_rate:.1f}× random", delta_color="off")
-    m3.metric("Share of all laws found", f"{row['recall']:.0%}",
-              help=f"Out of all {n_laws} bills that became law in the 118th Congress.")
+        m1, m2, m3 = st.columns(3)
+        _perf_tile(m1, "Became law", f"{int(row['laws_found'])} of {k}", "Laws among the bills you read", True, h=150)
+        _perf_tile(m2, "Precision", f"{row['precision']:.0%}", f"{row['precision'] / base_rate:.1f}× random", False, h=150)
+        _perf_tile(m3, "Share of all laws found", f"{row['recall']:.0%}",
+                   f"Out of all {n_laws} bills that became law in the 118th Congress.", True, h=150)
+        st.markdown("")
 
-    curve = pak.loc[pak["k"] <= 2000]
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=curve["k"], y=curve["precision"], mode="lines", name="Precision",
-        line=dict(color=NAVY, width=2),
-        hovertemplate="Top %{x} bills<br>%{y:.0%} became law<extra></extra>"))
-    fig.add_hline(y=base_rate, line=dict(color=GRAY, dash="dash", width=1),
-                  annotation_text=f"Random pick ({base_rate:.1%})", annotation_position="top right")
-    fig.add_vline(x=k, line=dict(color=GRAY, width=1))
-    fig.update_layout(xaxis_title="Top k bills by predicted P(law)",
-                      yaxis_title="Share that became law", yaxis_tickformat=".0%",
-                      height=340, margin=dict(l=10, r=10, t=10, b=10), showlegend=False)
-    st.plotly_chart(fig, width="stretch")
-
-    st.divider()
+        curve = pak.loc[pak["k"] <= 500]
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(
+            x=curve["k"], y=curve["precision"], mode="lines", name="Precision",
+            line=dict(color=NAVY, width=2),
+            hovertemplate="Top %{x} bills<br>%{y:.0%} became law<extra></extra>"))
+        fig.add_hline(y=base_rate, line=dict(color=GRAY, dash="dash", width=1),
+                      annotation_text=f"Random pick ({base_rate:.1%})", annotation_position="top right")
+        fig.add_vline(x=k, line=dict(color=GOLD, width=3))
+        fig.update_xaxes(range=[0, 500])
+        fig.update_layout(font=dict(color=NAVY), paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF")
+        fig.update_xaxes(gridcolor="#E3E7EE", linecolor=NAVY, automargin=True, title_standoff=14, title_font=dict(color=NAVY, size=14), tickfont=dict(color=NAVY, size=13))
+        fig.update_yaxes(gridcolor="#E3E7EE", linecolor=NAVY, automargin=True, title_standoff=14, title_font=dict(color=NAVY, size=14), tickfont=dict(color=NAVY, size=13))
+        fig.update_layout(xaxis_title="Top k bills by predicted P(law)",
+                          yaxis_title="Share that became law", yaxis_tickformat=".0%",
+                          height=340, margin=dict(l=80, r=20, t=10, b=70), showlegend=False)
+        st.plotly_chart(fig, width="stretch", theme=None)
 
     # ---- 4. Confusion matrix -------------------------------------------------
-    st.subheader("Where the model is right and wrong")
-    cm_left, cm_right = st.columns([3, 2])
+    with st.container(border=True):
+        _title_box("Where the model is right and wrong", NAVY, "#FFFFFF")
+        cm_left, cm_right = st.columns([3, 2])
 
-    with cm_left:
-        view = st.radio("Show", ["Share of each actual outcome", "Bill counts"], horizontal=True)
-        cm = (pd.crosstab(preds["outcome"], preds["pred"])
-                .reindex(index=[1, 2, 3], columns=[1, 2, 3], fill_value=0))
-        labels = [OUTCOME[c] for c in [1, 2, 3]]
-        if view == "Bill counts":
-            z, fmt = cm.values, "d"
-        else:
-            z, fmt = cm.div(cm.sum(axis=1), axis=0).values, ".0%"
+        with cm_left:
+            view = st.radio("Show", ["Share of each actual outcome", "Bill counts"], horizontal=True)
+            cm = (pd.crosstab(preds["outcome"], preds["pred"])
+                    .reindex(index=[1, 2, 3], columns=[1, 2, 3], fill_value=0))
+            labels = [OUTCOME[c] for c in [1, 2, 3]]
+            if view == "Bill counts":
+                z, fmt = cm.values, "d"
+            else:
+                z, fmt = cm.div(cm.sum(axis=1), axis=0).values, ".0%"
 
-        fig = px.imshow(z, x=labels, y=labels, text_auto=fmt, color_continuous_scale=["#EEF1F6", NAVY],
-                        labels=dict(x="Predicted", y="Actual", color=""), aspect="auto")
-        fig.update_traces(hovertemplate="Actual: %{y}<br>Predicted: %{x}<br>%{z}<extra></extra>")
-        fig.update_layout(height=360, margin=dict(l=10, r=10, t=10, b=10),
-                          coloraxis_showscale=False)
-        st.plotly_chart(fig, width="stretch")
+            fig = px.imshow(z, x=labels, y=labels, text_auto=fmt, color_continuous_scale=["#FBF1D0", GOLD],
+                            labels=dict(x="Predicted", y="Actual", color=""), aspect="auto")
+            fig.update_traces(hovertemplate="Actual: %{y}<br>Predicted: %{x}<br>%{z}<extra></extra>")
+            fig.update_layout(height=360, margin=dict(l=90, r=20, t=10, b=70),
+                              coloraxis_showscale=False, font=dict(color=NAVY),
+                              paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF")
+            fig.update_xaxes(automargin=True, title_standoff=14, title_font=dict(color=NAVY, size=14),
+                             tickfont=dict(color=NAVY, size=13))
+            fig.update_yaxes(automargin=True, title_standoff=14, title_font=dict(color=NAVY, size=14),
+                             tickfont=dict(color=NAVY, size=13))
+            st.plotly_chart(fig, width="stretch", theme=None)
 
-    with cm_right:
-        recall = np.diag(cm.values) / cm.sum(axis=1).values
-        law_missed = cm.loc[3, [1, 2]]
-        st.markdown(
-            f"- **Died:** {recall[0]:.0%} identified correctly.\n"
-            f"- **Passed one chamber:** the hardest outcome ({recall[1]:.0%}). At introduction, "
-            "these bills look a lot like bills that die.\n"
-            f"- **Became law:** {recall[2]:.0%} identified. When the model misses a law, it "
-            f"usually predicts the bill will die ({law_missed[1]} bills) rather than pass one "
-            f"chamber ({law_missed[2]} bills).\n\n"
-            "The model is conservative: when unsure, it predicts the most common outcome."
-        )
-
-    st.divider()
+        with cm_right:
+            recall = np.diag(cm.values) / cm.sum(axis=1).values
+            law_missed = cm.loc[3, [1, 2]]
+            st.markdown(
+                f"- **Died:** {recall[0]:.0%} identified correctly.\n"
+                f"- **Passed one chamber:** the hardest outcome ({recall[1]:.0%}). At introduction, "
+                "these bills look a lot like bills that die.\n"
+                f"- **Became law:** {recall[2]:.0%} identified. When the model misses a law, it "
+                f"usually predicts the bill will die ({law_missed[1]} bills) rather than pass one "
+                f"chamber ({law_missed[2]} bills).\n\n"
+                "The model is conservative: when unsure, it predicts the most common outcome."
+            )
 
     # ---- 5. Feature importance -----------------------------------------------
-    st.subheader("What the model relies on")
-    n_feat = st.slider("Features to show", min_value=5, max_value=25, value=12)
-    top = importance.head(n_feat).iloc[::-1].copy()   # reversed so the largest bar is on top
-    top["label"] = top["feature"].map(FEATURE_LABELS).fillna(top["feature"])
+    with st.container(border=True):
+        _title_box("What the model relies on", GOLD, NAVY)
+        n_feat = st.slider("Number of features", min_value=5, max_value=25, value=12)
+        top = importance.head(n_feat).iloc[::-1].copy()   # reversed so the largest bar is on top
+        top["label"] = top["feature"].map(FEATURE_LABELS).fillna(top["feature"])
 
-    fig = go.Figure(go.Bar(
-        x=top["importance_mean"], y=top["label"], orientation="h",
-        marker_color=NAVY,
-        error_x=dict(type="data", array=top["importance_std"], color=GRAY, thickness=1),
-        customdata=top[["feature", "importance_std"]],
-        hovertemplate="%{y}<br>column: %{customdata[0]}<br>"
-                      "drop in AP: %{x:.4f} ± %{customdata[1]:.4f}<extra></extra>"))
-    fig.update_layout(xaxis_title="Drop in AP (became law) when the feature is shuffled",
-                      height=max(320, 28 * n_feat), margin=dict(l=10, r=10, t=10, b=10))
-    st.plotly_chart(fig, width="stretch")
-    st.caption(
-        "Permutation importance on the 118th Congress: each feature is randomly shuffled and we "
-        "measure how much worse the model gets at ranking laws. Bigger drop = more important. "
-        "Features that carry the same information (like the two title-naming features) split "
-        "their importance, so each looks smaller than the pair really is."
-    )
-
-    with st.expander("Which direction do the top features push? (partial dependence)"):
-        st.image(str(FIG / "final_partial_dependence.png"), width="stretch")
-        st.markdown(
-            "Each curve shows the model's average predicted probability of becoming law as one "
-            "feature changes, with everything else about each bill held as it was. Read the "
-            "**shape**, not the height: the forest's probabilities run higher than the real "
-            "1.6% rate because it upweights rare outcomes during training. Tick marks at the "
-            "bottom show where most bills fall; the flat right-hand ends rest on very few bills."
+        fig = go.Figure(go.Bar(
+            x=top["importance_mean"], y=top["label"], orientation="h",
+            marker_color=NAVY,
+            error_x=dict(type="data", array=top["importance_std"], color=GRAY, thickness=1),
+            customdata=top[["feature", "importance_std"]],
+            hovertemplate="%{y}<br>column: %{customdata[0]}<br>"
+                          "drop in AP: %{x:.4f} ± %{customdata[1]:.4f}<extra></extra>"))
+        fig.update_layout(xaxis_title="Drop in AP (became law) when the feature is shuffled",
+                          height=max(320, 28 * n_feat), margin=dict(l=20, r=20, t=10, b=70),
+                          font=dict(color=NAVY), paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF")
+        fig.update_xaxes(range=[0, float((top["importance_mean"] + top["importance_std"]).max()) * 1.05],
+                         gridcolor="#E3E7EE", linecolor=NAVY, automargin=True, title_standoff=14,
+                         title_font=dict(color=NAVY, size=14), tickfont=dict(color=NAVY, size=13))
+        fig.update_yaxes(linecolor=NAVY, automargin=True, tickfont=dict(color=NAVY, size=13))
+        st.plotly_chart(fig, width="stretch", theme=None)
+        st.caption(
+            "Permutation importance on the 118th Congress: each feature is randomly shuffled and we "
+            "measure how much worse the model gets at ranking laws. Bigger drop = more important. "
+            "Features that carry the same information (like the two title-naming features) split "
+            "their importance, so each looks smaller than the pair really is."
         )
+
+        with st.expander("Which direction do the top features push? (partial dependence)"):
+            _pd_file = RES / "partial_dependence.csv"
+            if _pd_file.exists():
+                _pdd = pd.read_csv(_pd_file)
+                _feats = list(dict.fromkeys(_pdd["feature"]))
+                fig = make_subplots(rows=1, cols=len(_feats), shared_yaxes=True, horizontal_spacing=0.04,
+                                    subplot_titles=[FEATURE_LABELS.get(f, f) for f in _feats])
+                _ymin = float(_pdd.loc[_pdd["kind"] == "curve", "y"].min())
+                for i, f in enumerate(_feats, start=1):
+                    c = _pdd[(_pdd["feature"] == f) & (_pdd["kind"] == "curve")]
+                    dec = _pdd[(_pdd["feature"] == f) & (_pdd["kind"] == "decile")]
+                    fig.add_trace(go.Scatter(
+                        x=c["x"], y=c["y"], mode="lines", line=dict(color=NAVY, width=3),
+                        fill="tozeroy", fillcolor="rgba(19,41,75,0.08)",
+                        hovertemplate="%{x:,.1f}<br>Average predicted chance: %{y:.1%}<extra></extra>"),
+                        row=1, col=i)
+                    fig.add_trace(go.Scatter(
+                        x=dec["x"], y=[_ymin] * len(dec), mode="markers",
+                        marker=dict(symbol="line-ns", size=14, color=GOLD, line=dict(color=GOLD, width=2)),
+                        hovertemplate="Typical bills fall here: %{x:,.1f}<extra></extra>"),
+                        row=1, col=i)
+                    fig.update_xaxes(title_text=FEATURE_LABELS.get(f, f), row=1, col=i)
+                fig.update_yaxes(tickformat=".0%", rangemode="tozero")
+                fig.update_yaxes(title_text="Average predicted chance of becoming law", row=1, col=1)
+                fig.update_layout(showlegend=False, height=380, margin=dict(l=20, r=20, t=50, b=20))
+                fig.update_annotations(font=dict(color=NAVY, size=14))
+                st.plotly_chart(fig, width="stretch")
+            else:
+                st.image(str(FIG / "final_partial_dependence.png"), width="stretch")
+            st.markdown(
+                "Each curve shows the model's average predicted probability of becoming law as one "
+                "feature changes, with everything else about each bill held as it was. Read the "
+                "**shape**, not the height: the forest's probabilities run higher than the real "
+                "1.6% rate because it upweights rare outcomes during training. Tick marks at the "
+                "bottom show where most bills fall; the flat right-hand ends rest on very few bills."
+            )
 
 with tab4:
     clustering.render()
+
+
+# ---- shared helpers for the two text-only tabs ----------------------------
+def banner(headline, intro):
+    st.markdown(
+        f"""<div style="border-left:6px solid {GOLD}; background:#F7F4EA; border-radius:6px; padding:18px 24px; margin:6px 0 18px 0;">
+        <div style="color:{NAVY}; font-size:1.6rem; font-weight:700; line-height:1.3;">{headline}</div>
+        <div style="color:{NAVY}; font-size:1.05rem; margin-top:8px;">{intro}</div></div>""",
+        unsafe_allow_html=True)
+
+
+def card(title, items, dark):
+    bg, fg = (NAVY, "#FFFFFF") if dark else ("#FBF1D0", NAVY)
+    border = "" if dark else f"border:2px dashed {GOLD};"
+    lis = "".join(f"<li>{i}</li>" for i in items if i)
+    return (f'<div style="background:{bg}; color:{fg}; {border} border-radius:12px; padding:20px 24px; height:100%;">'
+            f'<div style="font-size:1.25rem; font-weight:700; margin-bottom:8px; color:{fg};">{title}</div>'
+            f'<ul style="margin:0; padding-left:1.2rem; line-height:1.7;">{lis}</ul></div>')
+
+
+# =====================================================================
+# LIMITATIONS TAB: specific to OUR model and the information it has.
+# Everything to write is in the TEXT block (plain strings; "" hides one).
+# =====================================================================
+with tab6:
+    TEXT = {
+        "headline": "Write the limitations headline here",
+        "intro": "Write one or two sentences of introduction here.",
+        "has_title": "What our model has",
+        "has_items": ["Something the model has", "Something else it has"],
+        "lacks_title": "What our model doesn't have",
+        "lacks_items": ["Something it can't see", "Something else it can't see"],
+        "effects_title": "How that limits our predictions",
+        "effects_items": ["First effect on the predictions", "Second effect"],
+        "caution_title": "How to read our results",
+        "caution_items": ["First caution", "Second caution"],
+    }
+    st.header("Limitations")
+    banner(TEXT["headline"], TEXT["intro"])
+    l_col, r_col = st.columns(2)
+    l_col.markdown(card(TEXT["has_title"], TEXT["has_items"], dark=True), unsafe_allow_html=True)
+    r_col.markdown(card(TEXT["lacks_title"], TEXT["lacks_items"], dark=False), unsafe_allow_html=True)
+    st.markdown("")
+    e_col, c_col = st.columns(2)
+    for col, (t, it) in zip((e_col, c_col), ((TEXT["effects_title"], TEXT["effects_items"]),
+                                             (TEXT["caution_title"], TEXT["caution_items"]))):
+        with col:
+            st.subheader(t)
+            for item in it:
+                if item:
+                    st.markdown(f"- {item}")
+
+
+# =====================================================================
+# TRANSPARENCY TAB: only for the public, pointing people to who they can
+# ask for information they can't currently get.
+# =====================================================================
+with tab5:
+    TEXT = {
+        "headline": "How can we increase the transparency of bill passage to those that it affects?",
+        "intro": "Write one or two sentences of introduction here.",
+        "ask_title": "Information to ask for",
+        "ask_items": ["Something the public can't see and could ask for", "Something else to ask for"],
+        "who_title": "Who to ask",
+        "who_items": ["First person or office to ask", "Second person or office to ask"],
+        "how_title": "How to ask",
+        "how_items": ["First step", "Second step"],
+        "links": [   # (label, url): add only links you have checked
+            ("Congress.gov", "https://www.congress.gov"),
+        ],
+    }
+    st.header("Transparency")
+    banner(TEXT["headline"], TEXT["intro"])
+    a_col, w_col = st.columns(2)
+    a_col.markdown(card(TEXT["ask_title"], TEXT["ask_items"], dark=True), unsafe_allow_html=True)
+    w_col.markdown(card(TEXT["who_title"], TEXT["who_items"], dark=False), unsafe_allow_html=True)
+    st.markdown("")
+    st.subheader(TEXT["how_title"])
+    for item in TEXT["how_items"]:
+        if item:
+            st.markdown(f"- {item}")
+    if TEXT["links"]:
+        st.subheader("Where to look")
+        for label, url in TEXT["links"]:
+            st.markdown(f"- [{label}]({url})")

@@ -68,8 +68,8 @@ TIGHT = dict(l=10, r=10, t=30, b=10)
 def _title(text):
     """A bold title centered over the chart below it."""
     st.markdown(
-        f"<div style='text-align:center; font-weight:700; font-size:1.05rem; "
-        f"color:{FONT_COLOR}; margin-bottom:0.3rem'>{text}</div>",
+        f"<div style='text-align:center; font-weight:700; font-size:1.1rem; background:{NAVY}; "
+        f"color:#FFFFFF; border-radius:8px; padding:8px 14px; margin-bottom:0.5rem'>{text}</div>",
         unsafe_allow_html=True)
 
 
@@ -107,7 +107,8 @@ def render():
         "[data-testid='stMetricLabel'], [data-testid='stMetricLabel'] *,"
         "[data-testid='stMetricDelta'], [data-testid='stMetricDelta'] *"
         "{color: #0B1F3A !important;}"
-        "[data-testid='stHeading'] h1 {text-align:center; color:#0B1F3A !important;}"
+        "[data-testid='stHeading'] h1 {text-align:center; color:#0B1F3A !important; "
+        "background:#B8860B; color:#0B1F3A !important; border-radius:10px; padding:0.6rem 1rem !important;}"
         "</style>",
         unsafe_allow_html=True,
     )
@@ -129,7 +130,12 @@ def render():
         f"<a href='#compare' style='{link}'>K-means + PCA</a></div>",
         unsafe_allow_html=True)
 
-    st.header("Clustering")
+    st.markdown(
+        f"<div style='background:{NAVY}; border-radius:12px; padding:22px 28px; margin:0 0 14px 0;'>"
+        "<div style='color:#E6C25A; font-weight:700; font-size:0.85rem; letter-spacing:0.05em;'>CLUSTERING</div>"
+        "<div style='color:#FFFFFF; font-size:1.7rem; font-weight:700; line-height:1.3;'>"
+        "Do bills fall into natural groups?</div></div>",
+        unsafe_allow_html=True)
     st.write(
         "Before modeling, we asked whether the **12 numeric predictors** (sponsor ideology, "
         "seniority, cosponsor counts and so on) fall into natural groups. We used two "
@@ -200,6 +206,8 @@ def _clusters(d, base_rate):
         fig.update_layout(font_color=FONT_COLOR, height=300, margin=TIGHT, xaxis_tickformat=".0%",
                           yaxis_autorange="reversed")
         _show(fig)
+
+        _title("The clusters: groups of similar bills")
 
         st.markdown("\n".join(
             f"- **{CLUSTERS[k][c][0]}** ({n:,} bills): {CLUSTERS[k][c][1]}"
