@@ -22,11 +22,12 @@ import clustering  # noqa: E402  (the Clustering tab)
 # ---------------------------------------------------------------------------
 st.set_page_config(page_title="Predicting Which Bills Become Law", layout="wide")
 
-st.title("Predicting Which Bills Become Law")
 st.markdown(
-    '''<div style="border-left:4px solid #B8860B; padding:2px 0 2px 14px; margin:2px 0 8px 0; color:#13294B;">
+    '''<div style="background:#13294B; border-radius:10px; padding:22px 28px; margin:0 0 10px 0;">
+    <div style="color:#FFFFFF; font-size:2.4rem; font-weight:800; line-height:1.2;">Predicting Which Bills Become Law</div>
+    <div style="border-left:4px solid #E6C25A; padding:2px 0 2px 14px; margin-top:12px; color:#FFFFFF;">
     <i style="font-size:1.15rem;">&ldquo;Laws are like sausages. It is better not to see them being made.&rdquo;</i>
-    <div style="font-size:0.85rem;">Often attributed to Otto von Bismarck</div></div>''',
+    <div style="font-size:0.85rem; color:#E6C25A;">Often attributed to Otto von Bismarck</div></div></div>''',
     unsafe_allow_html=True)
 st.caption("DS 6021 | Predictive Modeling Final Project")
 
@@ -425,12 +426,25 @@ with tab0:
 
 with tab1:
 
-    st.header("Predict a Party")
-    st.write("Predict the sponsor's political party based on a bill's title.")
-    
-    user_title = st.text_input("Enter a bill title or word")
+    def _bar(text, bg, fg, align="left"):
+        st.markdown(
+            f'<div style="background:{bg}; color:{fg}; border-radius:8px; padding:10px 16px; '
+            f'font-size:1.25rem; font-weight:700; margin-bottom:10px; text-align:{align};">{text}</div>',
+            unsafe_allow_html=True)
 
-    if st.button('Predict Party'):
+    st.markdown(
+        f"""<div style="background:{NAVY}; color:#FFFFFF; border-radius:10px; padding:22px 28px; margin:6px 0 18px 0;">
+        <div style="font-size:1.7rem; font-weight:700; color:#FFFFFF;">Can a bill's title reveal its sponsor's party?</div>
+        <div style="font-size:1.05rem; margin-top:8px; color:#FFFFFF;">Type a bill title, or just a word, and our text model will
+        guess whether a Democrat or a Republican wrote it.</div></div>""",
+        unsafe_allow_html=True)
+
+    with st.container(border=True):
+        _bar("Try it yourself", NAVY, "#FFFFFF")
+        user_title = st.text_input("Enter a bill title or word")
+        predict_clicked = st.button('Predict Party')
+
+    if predict_clicked:
 
         new_title = [user_title.lower()]
         prediction = text_model.predict(new_title)
@@ -447,44 +461,47 @@ with tab1:
             color = 'Sponsor Party',
             title = f"Predicted Sponsor Party: '{user_title}'",
             color_discrete_map = {'Democrat': NAVY,
-                                  'Republican': 'rosybrown'},
+                                  'Republican': GOLD},
             category_orders={"Sponsor Party": ["Democrat", "Republican"]}
         )
 
         st.plotly_chart(fig, use_container_width = True)
 
 
-    st.subheader('More About the Bill Title Model')
-    st.write('''
-
-    We wanted to see what other insights our data could offer us,
-    so we took a look at text analysis with the bill titles. The split between 
-    sponsor parties was much more even than the split between bill outcomes, and 
-    we thought it would be interesting to see whether language used in proposed bills 
-    could actually tell us anything about those who proposed them. 
-
-    There are several ways to analyze text, and we tested bag-of-words and TF-IDF methods. 
-    Bag-of-words analyzes text based on how many times words appear, while TF-IDF analyzes 
-    the importance of a word in a title compared to how many times it shows up in all of the data. 
-
-    ''')
+    _bar("How the bill title model works", GOLD, NAVY)
+    st.markdown(
+        '<div style="color:#13294B; font-size:1.05rem; line-height:1.6;">'
+        '<p>We wanted to see what other insights our data could offer us, so we took a look at text analysis '
+        'with the bill titles. The split between sponsor parties was much more even than the split between '
+        'bill outcomes, and we thought it would be interesting to see whether language used in proposed bills '
+        'could actually tell us anything about those who proposed them.</p>'
+        '<p>There are several ways to analyze text, and we tested bag-of-words and TF-IDF methods. '
+        'Bag-of-words analyzes text based on how many times words appear, while TF-IDF analyzes the importance '
+        'of a word in a title compared to how many times it shows up in all of the data.</p></div>',
+        unsafe_allow_html=True)
 
     col1, col2 = st.columns(2)
     with col1:
+        _bar("How often it was right", NAVY, "#FFFFFF", "center")
 
         # Confusion Matrix
         y_pred = text_model.predict(title_test['X_test'].fillna(''))
         cm_title = pd.crosstab(title_test["y_test"], y_pred)
-        z, fmt = cm_title.values, "d" 
+        cm_view = st.radio("Show", ["Counts", "Percentages"], horizontal=True, key="cm_title_view")
+        if cm_view == "Percentages":
+            z, fmt = (cm_title.div(cm_title.sum(axis=1), axis=0) * 100).values, ".0f"
+        else:
+            z, fmt = cm_title.values, "d"
         fig = px.imshow(z, x=['D', 'R'], y=['D','R'], text_auto=fmt, 
                         color_continuous_scale=["#EEF1F6", NAVY],
                         labels=dict(x="Predicted", y="Actual", color=""), aspect="auto")
         fig.update_traces(hovertemplate="Actual: %{y}<br>Predicted: %{x}<br>%{z}<extra></extra>")
-        fig.update_layout(title = "Party Predictions",
+        fig.update_layout(title = "Party Predictions" + (" (% of each actual party)" if cm_view == "Percentages" else ""),
                         coloraxis_showscale=False)
         st.plotly_chart(fig, width="stretch")
 
     with col2:
+        _bar("How well it separates the parties", NAVY, "#FFFFFF", "center")
         # AUC graph of logistic and count
         y_probs = text_model.predict_proba(title_test['X_test'].fillna('').to_numpy())[:, 1]
         fpr, tpr, thresholds = roc_curve(title_test['y_test'].to_numpy(), 
@@ -505,6 +522,7 @@ with tab1:
 
  
     # Bar graph of policy areas
+    _bar("Who sponsors bills in each policy area?", GOLD, NAVY)
     count_df = clean_titles.groupby('policy_area')['sponsor_party'].value_counts().reset_index(name = 'count')
    
     fig = px.bar(
@@ -513,7 +531,7 @@ with tab1:
         x='count',
         color = 'sponsor_party',
         barmode = "group",
-        color_discrete_sequence = [NAVY, 'rosybrown'],
+        color_discrete_sequence = [NAVY, GOLD],
         title = 'Number of Proposed Bills in Each Policy Area',
         orientation = "h"
     )
@@ -539,11 +557,12 @@ with tab1:
     word_props = split_df[['D_Prop', 'R_Prop']]
     word_props.index.name = "Words in Bills"
 
-    st.subheader("Explore Words Found in Bills")
+    _bar("Explore words found in bills", GOLD, NAVY)
+    st.markdown('<div style="color:#13294B;">Scroll or search to see how often each word appears in Democrat versus Republican bill titles.</div>', unsafe_allow_html=True)
     st.dataframe(word_props,
                  column_config = {
                     "D_Prop":st.column_config.ProgressColumn("Democrat Proportion", min_value = 0, max_value = 1, color = NAVY),
-                    "R_Prop":st.column_config.ProgressColumn("Republican Proportion", min_value = 0, max_value = 1, color = '#BC8F8F')})
+                    "R_Prop":st.column_config.ProgressColumn("Republican Proportion", min_value = 0, max_value = 1, color = GOLD)})
 
 
 with tab2:
