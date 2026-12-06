@@ -575,12 +575,12 @@ with tab1:
 
     wc = WordCloud(
         width=800,
-        height=400,
+        height=133,
         background_color="white",
         color_func=color_by_weight,
     ).generate_from_frequencies(freq_dict)
 
-    fig, ax = plt.subplots(figsize=(10, 5))
+    fig, ax = plt.subplots(figsize=(10, 1.67))
     ax.imshow(wc, interpolation="bilinear")
     ax.axis("off") 
 
@@ -727,63 +727,46 @@ with tab1:
 
     _bar("Interactive Word Cloud", GOLD, NAVY)
 
-    view_option = st.radio("Select a word cloud:",
-                                        options = ['Bipartisan', 'Democrat', "Republican"],
-                                        horizontal = True)
+    st.markdown(
+        f'<div style="display:flex; justify-content:space-between; font-weight:700; margin-top:6px;">'
+        f'<span style="color:{NAVY};">&#9664; Democrat</span>'
+        f'<span style="color:#B03A2E;">Republican &#9654;</span></div>',
+        unsafe_allow_html=True)
+    lean = st.slider("Slide to choose which words to show",
+                     min_value=0, max_value=100, value=50, step=5,
+                     format="%d%%", label_visibility="collapsed",
+                     help="The percentage of a word's uses that were in Republican bill titles. "
+                          "0% = only ever in Democrat titles, 100% = only ever in Republican titles.")
+    st.markdown(
+        f'<div style="color:{NAVY};">Showing words where about <b>{lean}%</b> of their uses were in '
+        f'Republican bill titles (and {100 - lean}% in Democrat titles). Bigger words appear more often.</div>',
+        unsafe_allow_html=True)
 
-    def wc_gen(df, option):
-        if option == "Republican":
-            filtered_df = df[df['R_Prop'] > 0.5]
-            norm = mcolors.Normalize(vmin = 0.6, vmax = 0.9)
-            cmap = LinearSegmentedColormap.from_list('blue_navy', [GRAY, "#B03A2E"])
-        elif option == 'Democrat':
-            filtered_df = df[df['R_Prop'] < 0.5]
-            norm = mcolors.Normalize(vmin = 0.1, vmax = 0.4)
-            cmap = LinearSegmentedColormap.from_list('blue_navy', [GRAY, NAVY])
-        else:
-            filtered_df = df.copy()
-            #norm = mcolors.TwoSlopeNorm(vmin = 0.4, vcenter=0.5, vmax =0.6)
-            colors = [NAVY, "#f7f7f7", "#B03A2E"]  # Deep Blue -> Off-White -> Deep Red
-            cmap = LinearSegmentedColormap.from_list("custom_diverging", colors)
-            norm = TwoSlopeNorm(vmin=0.4,
-                                vcenter = 0.5, 
-                                vmax=0.6)
-            word_to_color = {
-                row["clean_words"]: mcolors.to_hex(custom_div_cmap(norm(row["R_Prop"])))
-                for _, row in filtered_df.iterrows()
-            }
+    def wc_gen(df, center, half_width=0.075):
+        sel = df[(df["R_Prop"] - center).abs() <= half_width]
+        cmap = LinearSegmentedColormap.from_list("lean", [NAVY, "#BFBFBF", "#B03A2E"])
+        norm = mcolors.Normalize(vmin=0, vmax=1)
+        weight_dict = dict(zip(sel["clean_words"], sel["R_Prop"]))
+        freq_dict = dict(zip(sel["clean_words"], sel["Total"]))
+        if not freq_dict:
+            return None
 
-            def color_by_weight(word, **kwargs):
-                return word_to_color.get(word, "#000000")
+        def color_func(word, **kwargs):
+            return mcolors.to_hex(cmap(norm(weight_dict.get(word, 0.5))))
 
-
-        weight_dict = dict(zip(filtered_df['clean_words'], filtered_df['R_Prop']))
-        freq_dict = dict(zip(filtered_df["clean_words"], filtered_df["Total"]))
-
-        def red_func(
-            word, font_size, position, orientation, random_state=None, **kwargs
-        ):
-            weight = weight_dict.get(word, 0.5)
-            rgba = cmap(norm(weight))
-            return mcolors.to_hex(rgba)
-
-
-        wc = WordCloud(
-            width=800,
-            height=400,
-            background_color="white",
-            color_func=red_func,
-        ).generate_from_frequencies(freq_dict)
-
+        wc = WordCloud(width=800, height=400, background_color="white",
+                       color_func=color_func).generate_from_frequencies(freq_dict)
         return wc.to_array()
-    if view_option:
-        wc_array = wc_gen(word_props, view_option)
 
-    fig, ax = plt.subplots(figsize=(10, 5))
-    ax.imshow(wc_array, interpolation="bilinear")
-    ax.axis("off")
-    st.pyplot(fig)
-    plt.close(fig)
+    wc_array = wc_gen(word_props, lean / 100)
+    if wc_array is None:
+        st.info("No words fall near that point. Try moving the slider.")
+    else:
+        fig, ax = plt.subplots(figsize=(10, 5))
+        ax.imshow(wc_array, interpolation="bilinear")
+        ax.axis("off")
+        st.pyplot(fig)
+        plt.close(fig)
     
 
 with tab2:
