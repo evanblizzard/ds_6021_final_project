@@ -1847,7 +1847,18 @@ with tab5:
         "ask_title": "Information that should be available but is not, or is withheld from the public",
         "ask_items": [("Committee meeting minutes", "Committees keep records of their meetings and markups, but they are transferred to the National Archives and are generally closed to the public for 30 years (House) or 20 years (Senate). Some stay closed for 50 years, such as House executive sessions."), ("Why a bill never got a hearing or a vote", "In the House, the committee chair sets the agenda and has primary authority over scheduling hearings and markups. A committee's calendar lists every bill referred to it and the actions taken on it, but we found nothing that requires a chair to record or explain a decision not to take a bill up. The Senate works similarly: the chair has primary decision-making authority over which bills are marked up, and members can only request a meeting, with the chair still presiding. The record shows that a bill stalled, but not who decided it or why."), ("Party conference minutes", "The Senate's Democratic and Republican conferences have kept minutes of their meetings since 1903 and 1911, and the Senate Historical Office has published editions of the older minutes. We could not confirm whether recent minutes are available to the public.")],
         "who_title": "Who to ask",
-        "who_items": ["First person or office to ask", "Second person or office to ask"],
+        "who_items": [
+            ("The committee the bill was referred to",
+             "The committee that holds the bill is the office that made the decisions on it. Its staff can tell you what the committee's records show, "
+             "such as whether a hearing or markup was held and where its calendar lists the bill. The chair sets the agenda, so the chair's office is where a question about why a bill was never scheduled belongs."),
+            ("The bill's sponsor",
+             "The sponsor's office can tell you what happened to the bill from their side, including whether they asked for a hearing and what they were told."),
+            ("Your own representative and senators",
+             "Members of Congress answer to their constituents. Their offices can ask a committee for information on your behalf, "
+             "and a public request from a constituent is harder to ignore than one from an outsider."),
+            ("The National Archives, for older committee records",
+             "Once committee records are transferred to the National Archives, access requests go there. They are generally closed for 30 years (House) or 20 years (Senate), but you can ask what is available and when it opens."),
+        ],
         "how_title": "How to ask",
         "how_items": [
             ("Check the bill's actions on Congress.gov",
