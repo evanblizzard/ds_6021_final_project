@@ -32,7 +32,7 @@ Every feature is something known on the day the bill is introduced: the sponsor 
 - **Cross-validation:** 5-fold `StratifiedGroupKFold` grouped by sponsor, so a sponsor's bills never appear in both the training and validation folds.
 - **Models compared:** an always-"died" baseline, multinomial logistic regression, a decision tree, a random forest, and histogram gradient boosting. Each model's class weights were tuned on its cross-validated predictions (`tune_weights()` in `model_setup.py`) so the macro-F1 comparison is fair.
 - **Final model: random forest.** It and gradient boosting finished within cross-validation noise of each other; the random forest needed no extra class reweighting because its balanced class weights already handled the imbalance.
-- **Unsupervised analysis:** PCA and k-means on the 12 numeric predictors, to look for natural structure among bills and test whether it improves the model.
+- **Unsupervised analysis:** Our model included 12 numeric predictors.  We used both K-means and PCA to assess whether those predictors could be grouped together (by feature similarity or direction of variance) and reduced in number. 
 
 ## Results
 
