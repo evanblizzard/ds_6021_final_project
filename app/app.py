@@ -212,7 +212,13 @@ def load_bills():
 
 @st.cache_data
 def load_clean_titles():
-    return pd.read_csv(DATA / "clean_full_titleZ.csv")
+    # only the columns the Predict a Party tab needs, so we don't explode the 117k titles into 760k rows on every click
+    return pd.read_csv(DATA / "clean_full_titleZ.csv", usecols=["sponsor_party", "policy_area"])
+
+@st.cache_data
+def load_word_shares():
+        # precomputed by src/models/build_title_word_shares.py (one row per title word)
+        return pd.read_csv(RES / "title_word_party_shares.csv", index_col="Words in Bills")
 
 @st.cache_data
 def load_title_train():
@@ -304,6 +310,71 @@ with tab0:
 
     st.markdown("Our model only sees stage 1, so everything decided later is invisible to it.")
 
+    # --- Where our data comes from -------------------------------------
+    with st.container(border=True):
+        st.markdown("#### Where our data comes from")
+        st.markdown(
+            f'<div style="color:{NAVY}; margin:-6px 0 12px 0;">One row per bill, built by joining three '
+            "public sources on each sponsor's member ID.</div>",
+            unsafe_allow_html=True)
+
+        SOURCES = [("govinfo.gov", "Bill Status bulk data",
+             "The bills themselves: sponsor, original cosponsors, title, policy area, and the full "
+             "action history we used to label each outcome."),
+            ("Voteview", "DW-NOMINATE scores",
+             "Each member's ideology, from their roll-call voting record, matched to the bill's sponsor."),
+            ("Center for Effective Lawmaking", "Legislative Effectiveness Scores",
+             "Each member's seniority, committee and subcommittee chairs, and how effective they were "
+             "in the previous Congress."),
+        ]
+        for col, (name, product, gives) in zip(st.columns(len(SOURCES)), SOURCES):
+            col.markdown(
+                f"""<div style="background:#F7F4EA; border-left:5px solid {GOLD}; border-radius:6px;
+                padding:12px 16px; height:100%;">
+                <div style="color:{NAVY}; font-size:1.1rem; font-weight:800;">{name}</div>
+                <div style="color:{GOLD}; font-size:0.8rem; font-weight:700; letter-spacing:0.03em;
+                margin-bottom:6px;">{product.upper()}</div>
+                <div style="color:{NAVY}; font-size:0.92rem; line-height:1.45;">{gives}</div></div>""",
+                unsafe_allow_html=True)
+
+        st.markdown("")
+        st.markdown(f'<div style="color:{NAVY}; font-weight:700; margin-bottom:6px;">'
+                    "How we got here: our first approach didn't work</div>", unsafe_allow_html=True)
+
+        first, arrow, final = st.columns([10, 1, 10])
+        first.markdown(
+            f"""<div style="background:#FFFFFF; border:2px dashed #9CA3AF; border-radius:10px;
+            padding:14px 18px; height:100%;">
+            <div style="color:#6B7280; font-size:0.8rem; font-weight:700; letter-spacing:0.04em;">
+            ATTEMPT 1 · ABANDONED</div>
+            <div style="color:{NAVY}; font-size:1.1rem; font-weight:800; margin:2px 0 8px 0;">Congress.gov API</div>
+            <div style="color:{NAVY}; font-size:0.92rem; line-height:1.45;">We started by requesting bills one
+            at a time from the official API, beginning with the 118th Congress's 16,565 bills.
+            <ul style="margin:6px 0 0 0; padding-left:1.1rem;">
+            <li><b>Too slow to scale:</b> each bill needed its own requests, and rate limits stopped us
+            partway through.</li>
+            <li><b>Misleading labels:</b> the bill list only gives a bill's latest action, so a House bill
+            that passed and then stalled in the Senate looked like it had died.</li>
+            <li><b>Leakage risk:</b> several detail fields, like total cosponsor counts, keep growing
+            after a bill is introduced.</li></ul></div></div>""",
+            unsafe_allow_html=True)
+        arrow.markdown(f'<div style="color:{GOLD}; font-size:2.2rem; font-weight:800; text-align:center; '
+                       'margin-top:90px;">&rarr;</div>', unsafe_allow_html=True)
+        final.markdown(
+            f"""<div style="background:{NAVY}; color:#FFFFFF; border-radius:10px; padding:14px 18px; height:100%;">
+            <div style="color:#E6C25A; font-size:0.8rem; font-weight:700; letter-spacing:0.04em;">
+            WHAT WE USED · GOVINFO.GOV BULK DATA</div>
+            <div style="font-size:1.1rem; font-weight:800; margin:2px 0 8px 0;">One XML file per bill</div>
+            <div style="font-size:0.92rem; line-height:1.45;">govinfo publishes every bill's complete status
+            record as a downloadable file.
+            <ul style="margin:6px 0 0 0; padding-left:1.1rem;">
+            <li><b>Complete history:</b> every action on the bill, so we could tell exactly how far
+            each one got.</li>
+            <li><b>Only day-one information:</b> each cosponsor is marked as original or not, so we kept
+            just the ones who signed on at introduction.</li>
+            <li><b>Room to grow:</b> bulk downloads let us expand from one Congress to ten
+            (2005–2024), {len(bills):,} bills in all.</li></ul></div></div>""",
+            unsafe_allow_html=True)
 
     # ---- Methods: the numbers behind the model -----------------------------
     with st.container(border=True):
@@ -545,17 +616,7 @@ with tab1:
     
     # look up words in the table comparing rates
 
-    clean_titles['clean_words'] = clean_titles['clean_title'].str.split()
-    long_df = clean_titles.explode(column = 'clean_words')
-    word_counts = long_df.groupby('clean_words')['sponsor_party'].value_counts().reset_index(name = 'count')
-    split_df = word_counts.pivot(index='clean_words', columns='sponsor_party', values='count')
-    split_df = split_df.fillna(0) 
-
-    split_df['D_Prop'] = split_df['D'] /(split_df['D'] + split_df['R'])
-    split_df['R_Prop'] = split_df['R'] /(split_df['D'] + split_df['R'])
-
-    word_props = split_df[['D_Prop', 'R_Prop']]
-    word_props.index.name = "Words in Bills"
+    word_props = load_word_shares()
 
     _bar("Explore words found in bills", GOLD, NAVY)
     st.markdown('<div style="color:#13294B;">Scroll or search to see how often each word appears in Democrat versus Republican bill titles.</div>', unsafe_allow_html=True)
