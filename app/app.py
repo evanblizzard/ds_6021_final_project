@@ -1369,10 +1369,9 @@ with tab3:
             st.caption("Gold = best score in that column (ignoring the always-'died' baseline, which is shown in blue italics).")
 
         st.caption(
-            "Why random forest: it and gradient boosting finished within cross-validation noise of "
-            "each other, and the random forest needed no extra class reweighting because its "
-            "balanced class weights already handled the imbalance. Note that always predicting "
-            "'died' gets higher accuracy while finding zero laws, which is why we use macro-F1."
+            "Random forest and gradient boosting finished within cross-validation noise of each other, and "
+            "the random forest needed no extra class reweighting. Always predicting 'died' gets higher "
+            "accuracy while finding zero laws, which is why we use macro-F1."
         )
         st.caption(
             "The two logistic regression rows are lasso (L1) models with class weights 1/5/5 applied "
@@ -1381,11 +1380,28 @@ with tab3:
             "boosting do not have. Both are cross-validated by sponsor on the 109th–117th Congresses; "
             "only the model with TF-IDF text analysis was scored on the 118th."
         )
-        dark_caption(
-            "Testing of the logistic regression and Random Forest models was conducted on the test data by two "
-            "different individuals separately. Decisions on the final model were made before we assessed performance "
-            "on the test set."
-        )
+
+        # ---- Why the random forest is still the final model ----------------
+        _f1 = "Macro-F1 (tuned class weights)"
+        _rf_cv = cv_table.loc["Random forest", _f1]
+        _lr_cv = cv_table.loc["Logistic regression (lasso)", _f1]
+        _tf_cv = cv_table.loc["Logistic regression (lasso) + TF-IDF text analysis", _f1]
+        st.markdown(
+            f"""<div style="border-left:6px solid {GOLD}; background:#F7F4EA; border-radius:6px;
+            padding:14px 20px; margin-top:10px;">
+            <div style="color:{NAVY}; font-weight:700; font-size:1.05rem; margin-bottom:6px;">
+            Why the random forest is still our final model</div>
+            <div style="color:{NAVY}; font-size:0.95rem; line-height:1.55;">
+            We chose the random forest on cross-validation, then scored it once on the 118th Congress.
+            Afterward, we tested whether the wording of bill titles adds information by giving a logistic
+            regression TF-IDF word features. On the same day-one features, the random forest beats the
+            logistic regression (macro-F1 {_rf_cv:.3f} vs. {_lr_cv:.3f}). Adding title words lifts the
+            logistic regression to {_tf_cv:.3f}, so the gain comes from the title text, which the random
+            forest never had.<br><br>
+            We kept the random forest because switching models after seeing test results would make our
+            test score an optimistic estimate. Adding title text, including to the random forest, is our
+            clearest next step.</div></div>""",
+            unsafe_allow_html=True)
 
     # ---- 3. Precision among top-ranked bills (interactive) -------------------
     with st.container(border=True):
