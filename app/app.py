@@ -1703,7 +1703,17 @@ We used cross-validation, run on the training Congresses only (never the 118th C
 
 We would have been justified in choosing not to weight our classes. Weighting can lead to more variability and instability in the model, less generalization, and a shift of the predicted probabilities away from the true probabilities. However, for models with high class imbalances, we argue that the loss function can be biased against low frequency classes and that weighting compensates for this bias.
 """),
-            ("Regularization", "Write what we did and what we could have done differently."),
+            ("Regularization", """
+For regularization, we only cross validated lambdas using lasso. We did this strategically. Our model has an extremely high number of redundant features that co-vary, many of which are measuring practically the same underlying construct. We needed regularization that would be highly selective with which features were included in the final model. Specifically, for the logistic regression that included the TF-IDF analysis, we added over 1000 word columns to the model. For efficiency and ease of use, we needed to pare the number of predictors down to a manageable number.
+
+We specifically chose lasso also because of the way that it handles shared variance between predictors. Lasso gives all of the shared variance to the predictor that has the largest influence and then leaves the other predictors that share the variance with only their unique variance. This process leads to most of these predictors being pushed out of the model. It also leads to the kept feature acting as a representative for the other features. The predictor that is kept carries all of the shared variance rather than just a share of it (although lasso still shrinks every coefficient somewhat toward zero).
+
+This "winning predictor" could be reliant on the sample and could vary depending on the sample. However, if the model has several redundant predictors that are functionally equivalent (as in our model), then this process merely reduces complexity as well as random noise.
+
+With ridge, the shared variance is split amongst the predictors. As a result, all of the predictors are kept in the model (keeping predictors is also a function of how ridge applies the penalty proportionally to explanatory power), and none of their coefficients match the actual relative variance that the predictors explain, only a fraction of what they explain. Hence, understanding an individual predictor's explained variance to the model from its influence on the model (coefficient) is nearly impossible (that is, relative to the other predictors). Elastic net does a little bit of both: it can push variables out of the model as in lasso, but it has the same limitation as ridge in that it shares the variance equally among predictors. As a result, we prefer lasso.
+
+We could have correctly used ridge or elastic net, and that change would undoubtedly have affected the model and its predictions. For reproducibility purposes, we felt it important to highlight this decision and provide our rationale.
+"""),
         ],
         "has_title": "What our model has",
         "has_items": [("Something the model has", "More detail shown when the line is clicked"), "A plain line with no detail"],
