@@ -1802,8 +1802,32 @@ With ridge, the shared variance is split amongst the predictors. As a result, al
 We could have correctly used ridge or elastic net, and that change would undoubtedly have affected the model and its predictions. For reproducibility purposes, we felt it important to highlight this decision and provide our rationale.
 """),
         ],
+        
         "has_title": "What our model has",
-        "has_items": [("Something the model has", "More detail shown when the line is clicked"), "A plain line with no detail"],
+        "has_items": [
+            (
+                "Sponsor characteristics",
+                "We use the sponsor's party, ideology, seniority, majority party status, and committee positions to understand their experience and influence in Congress."
+            ),
+            (
+                "Initial legislative support",
+                "We know how many original cosponsors a bill has and whether it has bipartisan support. We only consider support at the time of introduction."
+            ),
+            (
+                "Bill characteristics",
+                "We use the bill's policy area, type, chamber of origin, and information from its title."
+            ),
+            (
+                "Historical legislative effectiveness",
+                "We use the sponsor's legislative effectiveness score from the previous Congress to capture their past success in advancing legislation."
+            ),
+            (
+                "Legislative timing",
+                "We know how many days a bill has left to become law when it is introduced."
+            ),
+        ],
+
+
         "lacks_title": "What our model doesn't have",
         "lacks_items": [("Something it can't see", "More detail shown when the line is clicked"), "Something else it can't see"],
         "effects_title": "How that limits our predictions",
