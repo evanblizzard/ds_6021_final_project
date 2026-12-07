@@ -589,8 +589,9 @@ with tab1:
     #Pie chart
 
     with st.container(border=True):
-        _bar("Try it yourself", NAVY, "#FFFFFF")
-        user_title = st.text_input("Enter a bill title or word")
+        _bar("Try it yourself: enter a bill title or word", NAVY, "#FFFFFF")
+        user_title = st.text_input("Enter a bill title or word", label_visibility="collapsed",
+                                   placeholder="Type a bill title or a single word")
         predict_clicked = st.button('Predict Party')
 
     if predict_clicked:
